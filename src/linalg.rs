@@ -587,18 +587,31 @@ pub struct SvdResult<T> {
     pub vt: Array2<T>,
 }
 
-/// Modified Gram-Schmidt thin QR. Returns only `Q`.
-pub fn thin_qr<T: Float>(a: ArrayView2<'_, T>) -> Result<Array2<T>> {
+/// Thin QR decomposition result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QrResult<T> {
+    /// Orthonormal basis columns.
+    pub q: Array2<T>,
+    /// Upper-triangular coefficients with shape `q.cols() x input.cols()`.
+    pub r: Array2<T>,
+}
+
+/// Modified Gram-Schmidt QR with one reorthogonalization pass.
+pub fn qr<T: Float>(a: ArrayView2<'_, T>) -> Result<QrResult<T>> {
     let mut columns: Vec<Vec<T>> = Vec::new();
+    let mut r_rows: Vec<Vec<T>> = Vec::new();
     for j in 0..a.cols() {
         let mut column = (0..a.rows()).map(|i| a[(i, j)]).collect::<Vec<_>>();
-        for prev in &columns {
-            let mut projection = T::zero();
-            for i in 0..a.rows() {
-                projection += prev[i] * column[i];
-            }
-            for i in 0..a.rows() {
-                column[i] -= projection * prev[i];
+        for _ in 0..2 {
+            for (idx, prev) in columns.iter().enumerate() {
+                let mut projection = T::zero();
+                for i in 0..a.rows() {
+                    projection += prev[i] * column[i];
+                }
+                r_rows[idx][j] += projection;
+                for i in 0..a.rows() {
+                    column[i] -= projection * prev[i];
+                }
             }
         }
         let mut norm = T::zero();
@@ -616,15 +629,28 @@ pub fn thin_qr<T: Float>(a: ArrayView2<'_, T>) -> Result<Array2<T>> {
             *value /= norm;
         }
         columns.push(column);
+        let mut r_row = vec![T::zero(); a.cols()];
+        r_row[j] = norm;
+        r_rows.push(r_row);
     }
     if columns.is_empty() && a.cols() > 0 {
         return Err(Error::NumericalFailure(
             "matrix has no independent QR columns",
         ));
     }
-    Ok(Array2::from_fn([a.rows(), columns.len()], |i, j| {
-        columns[j][i]
-    }))
+    let q = Array2::from_fn([a.rows(), columns.len()], |i, j| columns[j][i]);
+    let r = Array2::from_fn([r_rows.len(), a.cols()], |i, j| r_rows[i][j]);
+    Ok(QrResult { q, r })
+}
+
+/// Modified Gram-Schmidt thin QR. Returns only `Q`.
+pub fn thin_qr<T: Float>(a: ArrayView2<'_, T>) -> Result<Array2<T>> {
+    Ok(qr(a)?.q)
+}
+
+/// Reorthogonalize approximate basis columns.
+pub fn reorthogonalize<T: Float>(q: ArrayView2<'_, T>) -> Result<Array2<T>> {
+    thin_qr(q)
 }
 
 /// Randomized range finder returning an orthonormal basis `Q`.

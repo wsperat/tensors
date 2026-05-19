@@ -2,8 +2,8 @@ use tensors::{
     Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
     RowScaledOperator, ScratchBuffer, Workspace, approx_reconstruction_error, axpy,
     batch_randomized_svd, center_columns_inplace, column_means, column_variances, dot,
-    explained_variance_ratio, gemm, matmul, norm_l2, pack_block, randomized_range_finder,
-    scale_columns_inplace, standardize_columns_inplace, thin_qr, unpack_block,
+    explained_variance_ratio, gemm, matmul, norm_l2, pack_block, qr, randomized_range_finder,
+    reorthogonalize, scale_columns_inplace, standardize_columns_inplace, thin_qr, unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -360,6 +360,33 @@ fn thin_qr_returns_orthonormal_columns() {
     assert_close(qtq[(1, 1)], 1.0);
     assert_close(qtq[(0, 1)], 0.0);
     assert_close(qtq[(1, 0)], 0.0);
+}
+
+#[test]
+fn qr_returns_basis_and_upper_coefficients() {
+    let a = Array2::from_vec([3, 2], vec![1.0, 1.0, 1.0, 0.0, 0.0, 1.0]).unwrap();
+    let result = qr(a.view()).unwrap();
+    let reconstructed = matmul(result.q.view(), result.r.view()).unwrap();
+
+    assert_eq!(result.q.shape(), [3, 2]);
+    assert_eq!(result.r.shape(), [2, 2]);
+    for i in 0..a.rows() {
+        for j in 0..a.cols() {
+            assert_close(reconstructed[(i, j)], a[(i, j)]);
+        }
+    }
+}
+
+#[test]
+fn reorthogonalize_repairs_nearly_collinear_columns() {
+    let a = Array2::from_vec([3, 2], vec![1.0, 1.0, 0.0, 1e-8, 0.0, 0.0]).unwrap();
+    let q = reorthogonalize(a.view()).unwrap();
+    let qtq = matmul(q.transpose_view(), q.view()).unwrap();
+
+    assert_eq!(q.shape(), [3, 2]);
+    assert_close(qtq[(0, 0)], 1.0);
+    assert_close(qtq[(1, 1)], 1.0);
+    assert_close(qtq[(0, 1)], 0.0);
 }
 
 #[test]

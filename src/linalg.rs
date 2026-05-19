@@ -36,6 +36,46 @@ pub fn norm_l2<T: Float>(x: &[T]) -> T {
         .sqrt()
 }
 
+/// Copy a rectangular view block into compact row-major storage.
+pub fn pack_block<T: Copy>(
+    a: ArrayView2<'_, T>,
+    row: usize,
+    col: usize,
+    rows: usize,
+    cols: usize,
+) -> Result<Array2<T>> {
+    if row > a.rows()
+        || col > a.cols()
+        || rows > a.rows().saturating_sub(row)
+        || cols > a.cols().saturating_sub(col)
+    {
+        return Err(Error::IndexOutOfBounds);
+    }
+    Ok(Array2::from_fn([rows, cols], |i, j| a[(row + i, col + j)]))
+}
+
+/// Copy a compact row-major block into a destination view at `(row, col)`.
+pub fn unpack_block<T: Copy>(
+    block: ArrayView2<'_, T>,
+    mut dst: ArrayViewMut2<'_, T>,
+    row: usize,
+    col: usize,
+) -> Result<()> {
+    if row > dst.rows()
+        || col > dst.cols()
+        || block.rows() > dst.rows().saturating_sub(row)
+        || block.cols() > dst.cols().saturating_sub(col)
+    {
+        return Err(Error::IndexOutOfBounds);
+    }
+    for i in 0..block.rows() {
+        for j in 0..block.cols() {
+            dst[(row + i, col + j)] = block[(i, j)];
+        }
+    }
+    Ok(())
+}
+
 /// Checked matrix multiplication with transpose flags:
 /// `C = alpha * op(A) * op(B) + beta * C`.
 pub fn gemm<T: Float>(
@@ -45,8 +85,42 @@ pub fn gemm<T: Float>(
     b: ArrayView2<'_, T>,
     trans_b: bool,
     beta: T,
-    mut c: ArrayViewMut2<'_, T>,
+    c: ArrayViewMut2<'_, T>,
 ) -> Result<()> {
+    gemm_blocked(GemmBlocked {
+        alpha,
+        a,
+        trans_a,
+        b,
+        trans_b,
+        beta,
+        c,
+        block_size: 32,
+    })
+}
+
+struct GemmBlocked<'a, 'b, 'c, T> {
+    alpha: T,
+    a: ArrayView2<'a, T>,
+    trans_a: bool,
+    b: ArrayView2<'b, T>,
+    trans_b: bool,
+    beta: T,
+    c: ArrayViewMut2<'c, T>,
+    block_size: usize,
+}
+
+fn gemm_blocked<T: Float>(spec: GemmBlocked<'_, '_, '_, T>) -> Result<()> {
+    let GemmBlocked {
+        alpha,
+        a,
+        trans_a,
+        b,
+        trans_b,
+        beta,
+        mut c,
+        block_size,
+    } = spec;
     let (m, k_a) = if trans_a {
         (a.cols(), a.rows())
     } else {
@@ -63,19 +137,52 @@ pub fn gemm<T: Float>(
     if c.shape() != [m, n] {
         return Err(Error::shape(vec![m, n], c.shape()));
     }
+    let block = block_size.max(1);
 
     for i in 0..m {
         for j in 0..n {
-            let mut sum = T::zero();
-            for p in 0..k_a {
-                let av = if trans_a { a[(p, i)] } else { a[(i, p)] };
-                let bv = if trans_b { b[(j, p)] } else { b[(p, j)] };
-                sum += av * bv;
+            c[(i, j)] *= beta;
+        }
+    }
+
+    for i0 in (0..m).step_by(block) {
+        let ib = block.min(m - i0);
+        for p0 in (0..k_a).step_by(block) {
+            let pb = block.min(k_a - p0);
+            let a_block = pack_op_block(a, trans_a, i0, p0, ib, pb);
+            for j0 in (0..n).step_by(block) {
+                let jb = block.min(n - j0);
+                let b_block = pack_op_block(b, trans_b, p0, j0, pb, jb);
+                for i in 0..ib {
+                    for j in 0..jb {
+                        let mut sum = T::zero();
+                        for p in 0..pb {
+                            sum += a_block[(i, p)] * b_block[(p, j)];
+                        }
+                        c[(i0 + i, j0 + j)] += alpha * sum;
+                    }
+                }
             }
-            c[(i, j)] = alpha * sum + beta * c[(i, j)];
         }
     }
     Ok(())
+}
+
+fn pack_op_block<T: Float>(
+    a: ArrayView2<'_, T>,
+    trans: bool,
+    row: usize,
+    col: usize,
+    rows: usize,
+    cols: usize,
+) -> Array2<T> {
+    Array2::from_fn([rows, cols], |i, j| {
+        if trans {
+            a[(col + j, row + i)]
+        } else {
+            a[(row + i, col + j)]
+        }
+    })
 }
 
 /// Return `A * B`.

@@ -2,8 +2,8 @@ use tensors::{
     Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
     RowScaledOperator, ScratchBuffer, Workspace, approx_reconstruction_error, axpy,
     batch_randomized_svd, center_columns_inplace, column_means, column_variances, dot,
-    explained_variance_ratio, matmul, norm_l2, randomized_range_finder, scale_columns_inplace,
-    standardize_columns_inplace, thin_qr,
+    explained_variance_ratio, gemm, matmul, norm_l2, pack_block, randomized_range_finder,
+    scale_columns_inplace, standardize_columns_inplace, thin_qr, unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -267,6 +267,41 @@ fn matmul_and_transposed_views_work() {
     assert_eq!(tt.shape(), [3, 3]);
     assert_close(tt[(0, 0)], 17.0);
     assert_close(tt[(2, 2)], 45.0);
+}
+
+#[test]
+fn packing_helpers_round_trip_strided_blocks() {
+    let source = Array2::from_vec([4, 5], (0..20).collect::<Vec<i32>>()).unwrap();
+    let block = pack_block(source.view(), 1, 2, 2, 3).unwrap();
+    assert_eq!(block.shape(), [2, 3]);
+    assert_eq!(block.as_slice(), &[7, 8, 9, 12, 13, 14]);
+
+    let mut target = Array2::filled([4, 5], -1);
+    unpack_block(block.view(), target.view_mut(), 1, 1).unwrap();
+    assert_eq!(target[(1, 1)], 7);
+    assert_eq!(target[(2, 3)], 14);
+    assert_eq!(target[(0, 0)], -1);
+}
+
+#[test]
+fn gemm_handles_transpose_beta_and_strided_views() {
+    let a = Array2::from_vec([3, 4], (1..=12).map(|value| value as f64).collect()).unwrap();
+    let b = Array2::from_vec([3, 4], (1..=12).rev().map(|value| value as f64).collect()).unwrap();
+    let a_cols = a.cols_range(1, 4).unwrap();
+    let b_cols = b.cols_range(0, 3).unwrap();
+    let mut c = Array2::ones([3, 3]);
+
+    gemm(2.0, a_cols, true, b_cols, false, 0.5, c.view_mut()).unwrap();
+
+    for i in 0..3 {
+        for j in 0..3 {
+            let mut expected = 0.5;
+            for p in 0..3 {
+                expected += 2.0 * a_cols[(p, i)] * b_cols[(p, j)];
+            }
+            assert_close(c[(i, j)], expected);
+        }
+    }
 }
 
 #[test]

@@ -25,8 +25,8 @@ pub use error::{Error, Result};
 pub use linalg::{
     CenteredOperator, ColumnScaledOperator, LinearOperator, RandomizedSvdOptions,
     RowScaledOperator, SvdResult, Transpose, approx_reconstruction_error, axpy,
-    batch_randomized_svd, dot, explained_variance_ratio, gemm, matmul, norm_l2,
-    randomized_range_finder, randomized_svd, thin_qr,
+    batch_randomized_svd, dot, explained_variance_ratio, gemm, matmul, norm_l2, pack_block,
+    randomized_range_finder, randomized_svd, thin_qr, unpack_block,
 };
 pub use numeric::Float;
 pub use preprocessing::{

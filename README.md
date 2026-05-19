@@ -46,3 +46,13 @@ cargo test
 cargo clippy -- -D unsafe-code
 cargo test --doc
 ```
+
+The crate is implemented without `unsafe` code. CI enforces this with the
+same clippy denial shown above.
+
+## License
+
+Licensed under either of:
+
+- Apache License, Version 2.0
+- MIT license

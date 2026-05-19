@@ -1,6 +1,6 @@
 use tensors::{
-    Array2, Array3, Axis3, LinearOperator, axpy, dot, explained_variance_ratio, matmul, norm_l2,
-    randomized_range_finder, thin_qr,
+    Array2, Array3, ArrayN, Axis3, LinearOperator, axpy, dot, explained_variance_ratio, matmul,
+    norm_l2, randomized_range_finder, thin_qr,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -114,6 +114,35 @@ fn array3_random_fills_are_repeatable() {
             .all(|&value| (0.0..1.0).contains(&value))
     );
     assert_ne!(a.as_slice(), c.as_slice());
+}
+
+#[test]
+fn arrayn_views_and_mutation_work() {
+    let mut a = ArrayN::from_vec(vec![2, 3, 4], (0..24).collect::<Vec<i32>>()).unwrap();
+
+    assert_eq!(a.shape(), &[2, 3, 4]);
+    assert_eq!(a.strides(), &[12, 4, 1]);
+    assert_eq!(a.get(&[1, 2, 3]), Some(&23));
+    assert_eq!(a.get(&[1, 3, 0]), None);
+
+    let view = a.view();
+    assert_eq!(view.shape(), &[2, 3, 4]);
+    assert_eq!(view.strides(), &[12, 4, 1]);
+    assert!(view.is_contiguous());
+    assert_eq!(view.as_slice(), Some(a.as_slice()));
+
+    {
+        let mut view_mut = a.view_mut();
+        assert_eq!(view_mut.shape(), &[2, 3, 4]);
+        assert_eq!(view_mut.strides(), &[12, 4, 1]);
+        assert!(view_mut.is_contiguous());
+        assert_eq!(view_mut.get(&[0, 1, 2]), Some(&6));
+        *view_mut.get_mut(&[0, 1, 2]).unwrap() = 99;
+        view_mut.as_mut_slice().unwrap()[0] = -1;
+    }
+
+    assert_eq!(a.get(&[0, 1, 2]), Some(&99));
+    assert_eq!(a.get(&[0, 0, 0]), Some(&-1));
 }
 
 #[test]

@@ -192,6 +192,21 @@ impl<'a, T> ArrayViewN<'a, T> {
         self.len() == 0
     }
 
+    /// Whether the view is compact row-major contiguous.
+    pub fn is_contiguous(&self) -> bool {
+        is_compact_row_major(self.shape, self.strides)
+    }
+
+    /// Borrow the backing slice if this view covers it contiguously.
+    pub fn as_slice(&self) -> Option<&'a [T]> {
+        if !self.is_contiguous() {
+            return None;
+        }
+        let start = self.offset as usize;
+        let end = start + self.len();
+        Some(&self.data[start..end])
+    }
+
     /// Get an element reference.
     pub fn get(&self, index: &[usize]) -> Option<&'a T> {
         self.linear_index(index).map(|idx| &self.data[idx])
@@ -234,6 +249,41 @@ impl<'a, T> ArrayViewMutN<'a, T> {
         &self.shape
     }
 
+    /// Strides in elements.
+    pub fn strides(&self) -> &[isize] {
+        &self.strides
+    }
+
+    /// Number of dimensions.
+    pub fn ndim(&self) -> usize {
+        self.shape.len()
+    }
+
+    /// Number of elements.
+    pub fn len(&self) -> usize {
+        self.shape.iter().product()
+    }
+
+    /// Whether the view is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether the view is compact row-major contiguous.
+    pub fn is_contiguous(&self) -> bool {
+        is_compact_row_major(&self.shape, &self.strides)
+    }
+
+    /// Borrow the backing slice if this view covers it contiguously.
+    pub fn as_mut_slice(&mut self) -> Option<&mut [T]> {
+        if !self.is_contiguous() {
+            return None;
+        }
+        let start = self.offset as usize;
+        let end = start + self.len();
+        Some(&mut self.data[start..end])
+    }
+
     /// Immutable view over the same region.
     pub fn as_view(&self) -> ArrayViewN<'_, T> {
         ArrayViewN {
@@ -242,6 +292,31 @@ impl<'a, T> ArrayViewMutN<'a, T> {
             strides: &self.strides,
             offset: self.offset,
         }
+    }
+
+    /// Get an element reference.
+    pub fn get(&self, index: &[usize]) -> Option<&T> {
+        self.linear_index(index).map(|idx| &self.data[idx])
+    }
+
+    /// Get a mutable element reference.
+    pub fn get_mut(&mut self, index: &[usize]) -> Option<&mut T> {
+        let linear = self.linear_index(index)?;
+        Some(&mut self.data[linear])
+    }
+
+    fn linear_index(&self, index: &[usize]) -> Option<usize> {
+        if index.len() != self.ndim() {
+            return None;
+        }
+        let mut linear = self.offset;
+        for ((&idx, &dim), &stride) in index.iter().zip(&self.shape).zip(&self.strides) {
+            if idx >= dim {
+                return None;
+            }
+            linear += idx as isize * stride;
+        }
+        (linear >= 0).then_some(linear as usize)
     }
 }
 
@@ -260,4 +335,18 @@ fn row_major_strides(shape: &[usize]) -> Vec<isize> {
         acc *= shape[axis] as isize;
     }
     strides
+}
+
+fn is_compact_row_major(shape: &[usize], strides: &[isize]) -> bool {
+    if shape.contains(&0) {
+        return true;
+    }
+    let mut expected = 1isize;
+    for (&dim, &stride) in shape.iter().zip(strides).rev() {
+        if dim > 1 && stride != expected {
+            return false;
+        }
+        expected *= dim as isize;
+    }
+    true
 }

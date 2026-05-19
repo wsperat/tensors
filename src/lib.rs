@@ -3,6 +3,61 @@
 //! The crate intentionally starts with a small surface area: row-major owned
 //! arrays, cheap strided views, checked shape errors, scalar kernels, and
 //! matrix primitives that can later delegate to accelerated backends.
+//!
+//! # Examples
+//!
+//! Matrix slicing and multiplication:
+//!
+//! ```
+//! use tensors::{Array2, matmul};
+//!
+//! let a = Array2::from_vec([2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?;
+//! let gram = matmul(a.transpose_view(), a.view())?;
+//!
+//! assert_eq!(gram.shape(), [3, 3]);
+//! assert_eq!(gram[(0, 0)], 17.0);
+//! # Ok::<(), tensors::Error>(())
+//! ```
+//!
+//! Lazy preprocessing for PCA-style workflows:
+//!
+//! ```
+//! use tensors::{Array2, LinearOperator, StandardizedOperator, column_means, column_variances};
+//!
+//! let a = Array2::from_vec([3, 2], vec![1.0, 2.0, 3.0, 6.0, 5.0, 10.0])?;
+//! let means = column_means(a.view());
+//! let scales = column_variances(a.view(), &means)?
+//!     .into_iter()
+//!     .map(f64::sqrt)
+//!     .collect::<Vec<_>>();
+//! let standardized = StandardizedOperator::new(a, means, scales);
+//!
+//! let mut y = [0.0; 3];
+//! standardized.matvec(&[1.0, -1.0], &mut y)?;
+//! assert_eq!(y.len(), 3);
+//! # Ok::<(), tensors::Error>(())
+//! ```
+//!
+//! Randomized SVD on a dense matrix:
+//!
+//! ```
+//! use tensors::{Array2, RandomizedSvdOptions, randomized_svd};
+//!
+//! let a = Array2::from_vec([3, 2], vec![3.0, 0.0, 4.0, 0.0, 0.0, 0.0])?;
+//! let result = randomized_svd(
+//!     &a,
+//!     RandomizedSvdOptions {
+//!         rank: 1,
+//!         oversampling: 1,
+//!         power_iterations: 1,
+//!         seed: Some(7),
+//!         ..RandomizedSvdOptions::default()
+//!     },
+//! )?;
+//!
+//! assert_eq!(result.s.len(), 1);
+//! # Ok::<(), tensors::Error>(())
+//! ```
 
 #![warn(missing_docs)]
 

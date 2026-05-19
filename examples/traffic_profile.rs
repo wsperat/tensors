@@ -7,13 +7,15 @@ use tensors::{
     randomized_svd_with_error, standardize_columns_inplace,
 };
 
-const INTERVALS_PER_DAY: usize = 288;
+const FIVE_MINUTE_INTERVALS_PER_DAY: usize = 288;
+const FIFTEEN_MINUTE_INTERVALS_PER_DAY: usize = 96;
 
 #[derive(Clone, Copy)]
 struct Profile {
     name: &'static str,
     sensors: usize,
     days: usize,
+    intervals_per_day: usize,
     window_days: usize,
     rank: usize,
     run_batch_svd: bool,
@@ -23,12 +25,18 @@ fn main() -> tensors::Result<()> {
     let profile = profile_from_args();
     println!(
         "profile={} sensors={} days={} window_days={} intervals_per_day={}",
-        profile.name, profile.sensors, profile.days, profile.window_days, INTERVALS_PER_DAY
+        profile.name, profile.sensors, profile.days, profile.window_days, profile.intervals_per_day
     );
     println!(
         "full_tensor_estimate={} window_estimate={}",
-        format_bytes(elements(profile.sensors, profile.days) * 8),
-        format_bytes(elements(profile.sensors, profile.window_days) * 8),
+        format_bytes(elements(profile.sensors, profile.days, profile.intervals_per_day) * 8),
+        format_bytes(
+            elements(
+                profile.sensors,
+                profile.window_days,
+                profile.intervals_per_day
+            ) * 8
+        ),
     );
 
     let mut workspace = Workspace::new();
@@ -41,17 +49,22 @@ fn main() -> tensors::Result<()> {
 
         let tensor = time("build window tensor", || {
             Array3::from_fn(
-                [days, profile.sensors, INTERVALS_PER_DAY],
-                |day, sensor, interval| traffic_speed(start_day + day, sensor, interval),
+                [days, profile.sensors, profile.intervals_per_day],
+                |day, sensor, interval| {
+                    traffic_speed(start_day + day, sensor, interval, profile.intervals_per_day)
+                },
             )
         });
 
         let dense_days = time("pack sensor-time by day matrix", || {
-            Array2::from_fn([profile.sensors * INTERVALS_PER_DAY, days], |row, day| {
-                let sensor = row / INTERVALS_PER_DAY;
-                let interval = row % INTERVALS_PER_DAY;
-                tensor[(day, sensor, interval)]
-            })
+            Array2::from_fn(
+                [profile.sensors * profile.intervals_per_day, days],
+                |row, day| {
+                    let sensor = row / profile.intervals_per_day;
+                    let interval = row % profile.intervals_per_day;
+                    tensor[(day, sensor, interval)]
+                },
+            )
         });
 
         let mut standardized = dense_days.clone();
@@ -63,7 +76,8 @@ fn main() -> tensors::Result<()> {
         let omega = Array2::from_fn([days, sketch_cols], |i, j| {
             (((start_day + i + 1) * (j + 3)) as f64).sin()
         });
-        let mut projected = Array2::zeros([profile.sensors * INTERVALS_PER_DAY, sketch_cols]);
+        let mut projected =
+            Array2::zeros([profile.sensors * profile.intervals_per_day, sketch_cols]);
         time_result("workspace-backed Y = A Omega", || {
             gemm_with_workspace(
                 1.0,
@@ -87,7 +101,7 @@ fn main() -> tensors::Result<()> {
             .collect::<Vec<_>>();
         let standardized_operator = StandardizedOperator::new(dense_days.clone(), means, scales);
         let query = vec![1.0 / days as f64; days];
-        let mut response = vec![0.0; profile.sensors * INTERVALS_PER_DAY];
+        let mut response = vec![0.0; profile.sensors * profile.intervals_per_day];
         time_result("lazy standardized matvec", || {
             standardized_operator.matvec(&query, &mut response)
         })?;
@@ -110,7 +124,9 @@ fn main() -> tensors::Result<()> {
 
         if profile.run_batch_svd {
             let batch_options = RandomizedSvdOptions {
-                rank: profile.rank.min(profile.sensors.min(INTERVALS_PER_DAY)),
+                rank: profile
+                    .rank
+                    .min(profile.sensors.min(profile.intervals_per_day)),
                 oversampling: 4,
                 power_iterations: 1,
                 seed: Some(7 + start_day as u64),
@@ -142,6 +158,7 @@ fn profile_from_args() -> Profile {
             name: "city-month",
             sensors: 228,
             days: 30,
+            intervals_per_day: FIVE_MINUTE_INTERVALS_PER_DAY,
             window_days: 7,
             rank: 6,
             run_batch_svd: true,
@@ -150,6 +167,7 @@ fn profile_from_args() -> Profile {
             name: "metro-quarter",
             sensors: 1_200,
             days: 90,
+            intervals_per_day: FIVE_MINUTE_INTERVALS_PER_DAY,
             window_days: 7,
             rank: 8,
             run_batch_svd: false,
@@ -158,6 +176,16 @@ fn profile_from_args() -> Profile {
             name: "country-year",
             sensors: 5_000,
             days: 365,
+            intervals_per_day: FIVE_MINUTE_INTERVALS_PER_DAY,
+            window_days: 3,
+            rank: 8,
+            run_batch_svd: false,
+        },
+        "qatar-two-month" => Profile {
+            name: "qatar-two-month",
+            sensors: 14_500,
+            days: 60,
+            intervals_per_day: FIFTEEN_MINUTE_INTERVALS_PER_DAY,
             window_days: 3,
             rank: 8,
             run_batch_svd: false,
@@ -166,6 +194,7 @@ fn profile_from_args() -> Profile {
             name: "smoke",
             sensors: 64,
             days: 6,
+            intervals_per_day: FIVE_MINUTE_INTERVALS_PER_DAY,
             window_days: 3,
             rank: 3,
             run_batch_svd: true,
@@ -173,18 +202,18 @@ fn profile_from_args() -> Profile {
     }
 }
 
-fn elements(sensors: usize, days: usize) -> usize {
-    sensors * INTERVALS_PER_DAY * days
+fn elements(sensors: usize, days: usize, intervals_per_day: usize) -> usize {
+    sensors * intervals_per_day * days
 }
 
-fn traffic_speed(day: usize, sensor: usize, interval: usize) -> f64 {
+fn traffic_speed(day: usize, sensor: usize, interval: usize, intervals_per_day: usize) -> f64 {
     let day_factor = 1.0 + 0.04 * (day as f64 / 2.0).sin();
     let sensor_factor = 4.0 * (sensor as f64 / 17.0).sin() + 2.0 * (sensor as f64 / 41.0).cos();
-    let minute = interval as f64 * 5.0;
+    let minute = interval as f64 * 24.0 * 60.0 / intervals_per_day as f64;
     let morning = rush_hour(minute, 8.0 * 60.0, 85.0);
     let evening = rush_hour(minute, 17.5 * 60.0, 110.0);
     let daily_wave =
-        3.0 * (interval as f64 / INTERVALS_PER_DAY as f64 * std::f64::consts::TAU).sin();
+        3.0 * (interval as f64 / intervals_per_day as f64 * std::f64::consts::TAU).sin();
     63.0 + sensor_factor + daily_wave - day_factor * (18.0 * morning + 22.0 * evening)
 }
 

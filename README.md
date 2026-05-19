@@ -61,6 +61,7 @@ cargo run --release --example traffic_profile -- smoke
 cargo run --release --example traffic_profile -- city-month
 cargo run --release --example traffic_profile -- metro-quarter
 cargo run --release --example traffic_profile -- country-year
+cargo run --release --example traffic_profile -- qatar-two-month
 ```
 
 The harness uses synthetic traffic speed tensors shaped like days by sensors by
@@ -69,7 +70,8 @@ instead of materializing a full months- or years-long tensor at once, matching
 the way large traffic estimation pipelines are typically operated. Each window
 exercises column standardization, workspace-backed GEMM, lazy standardized
 operators, randomized SVD, and, for smaller profiles, batched randomized SVD
-over daily sensor-time matrices.
+over daily sensor-time matrices. The `qatar-two-month` profile models 14,500
+lane-kilometer series for 60 days at 15-minute resolution.
 
 ## License
 

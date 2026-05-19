@@ -3,9 +3,9 @@ use tensors::{
     RowScaledOperator, ScratchBuffer, StandardizedOperator, Workspace, approx_reconstruction_error,
     axpy, batch_randomized_svd, center_columns_inplace, centered_rows, column_means,
     column_variances, dot, eigh_small, explained_variance_ratio, gemm, gemm_with_workspace, matmul,
-    norm_l2, pack_block, qr, randomized_range_finder, reorthogonalize, row_means, row_variances,
-    scale_columns_inplace, standardize_columns_inplace, standardize_rows_inplace, svd_small,
-    thin_qr, unpack_block,
+    norm_l2, pack_block, qr, randomized_range_finder, randomized_svd_with_error, reorthogonalize,
+    row_means, row_variances, scale_columns_inplace, standardize_columns_inplace,
+    standardize_rows_inplace, svd_small, thin_qr, unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -586,6 +586,69 @@ fn randomized_svd_reconstructs_rank_one_matrix() {
     let error = approx_reconstruction_error(a.view(), result.u.view(), &result.s, result.vt.view())
         .unwrap();
     assert_close(error, 0.0);
+}
+
+#[test]
+fn randomized_svd_handles_rank_two_and_tolerance() {
+    let a = Array2::from_vec(
+        [4, 3],
+        vec![3.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    )
+    .unwrap();
+    let (result, error) = randomized_svd_with_error(
+        a.view(),
+        tensors::RandomizedSvdOptions {
+            rank: 2,
+            oversampling: 1,
+            power_iterations: 1,
+            seed: Some(99),
+            tolerance: Some(1e-9),
+            compute_u: true,
+            compute_vt: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(result.s.len(), 2);
+    assert_close(result.s[0], 3.0);
+    assert_close(result.s[1], 2.0);
+    assert_close(error, 0.0);
+
+    let too_strict = randomized_svd_with_error(
+        a.view(),
+        tensors::RandomizedSvdOptions {
+            rank: 1,
+            oversampling: 0,
+            power_iterations: 0,
+            seed: Some(99),
+            tolerance: Some(1e-12),
+            compute_u: false,
+            compute_vt: false,
+        },
+    );
+    assert!(matches!(too_strict, Err(tensors::Error::NotConverged)));
+}
+
+#[test]
+fn randomized_svd_can_return_singular_values_only() {
+    let a = Array2::from_vec([3, 2], vec![3.0, 0.0, 4.0, 0.0, 0.0, 0.0]).unwrap();
+    let result = tensors::randomized_svd(
+        &a,
+        tensors::RandomizedSvdOptions {
+            rank: 1,
+            oversampling: 1,
+            power_iterations: 1,
+            seed: Some(7),
+            tolerance: None,
+            compute_u: false,
+            compute_vt: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(result.s, vec![5.0]);
+    assert_eq!(result.u.shape(), [0, 0]);
+    assert_eq!(result.vt.shape(), [0, 0]);
 }
 
 #[test]

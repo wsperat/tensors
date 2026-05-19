@@ -82,7 +82,8 @@ pub use linalg::{
     RandomizedSvdOptions, RowScaledOperator, StandardizedOperator, SvdResult, Transpose,
     approx_reconstruction_error, axpy, batch_randomized_svd, dot, eigh_small,
     explained_variance_ratio, gemm, gemm_with_workspace, matmul, norm_l2, pack_block, qr,
-    randomized_range_finder, randomized_svd, reorthogonalize, svd_small, thin_qr, unpack_block,
+    randomized_range_finder, randomized_svd, randomized_svd_with_error, reorthogonalize, svd_small,
+    thin_qr, unpack_block,
 };
 pub use numeric::Float;
 pub use preprocessing::{

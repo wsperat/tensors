@@ -809,10 +809,6 @@ pub fn randomized_range_finder<T: Float, A: LinearOperator<T>>(
 }
 
 /// Pure-Rust randomized SVD entry point.
-///
-/// This dependency-free baseline currently computes the randomized range and
-/// returns the projected basis with placeholder singular values. Small dense SVD
-/// will be implemented in pure Rust before this API is considered complete.
 pub fn randomized_svd<T: Float, A: LinearOperator<T>>(
     a: &A,
     options: RandomizedSvdOptions,
@@ -848,6 +844,39 @@ pub fn randomized_svd<T: Float, A: LinearOperator<T>>(
         Array2::zeros([0, 0])
     };
     Ok(SvdResult { u, s, vt })
+}
+
+/// Run randomized SVD on a dense view and return its reconstruction error.
+///
+/// When `options.tolerance` is set, the function returns `Error::NotConverged`
+/// if the Frobenius reconstruction error is larger than the tolerance. The
+/// residual requires both singular vector factors internally, but the returned
+/// result still honors `compute_u` and `compute_vt`.
+pub fn randomized_svd_with_error<T: Float>(
+    a: ArrayView2<'_, T>,
+    options: RandomizedSvdOptions,
+) -> Result<(SvdResult<T>, T)> {
+    let compute_u = options.compute_u;
+    let compute_vt = options.compute_vt;
+    let work_options = RandomizedSvdOptions {
+        compute_u: true,
+        compute_vt: true,
+        ..options.clone()
+    };
+    let mut result = randomized_svd(&a, work_options)?;
+    let error = approx_reconstruction_error(a, result.u.view(), &result.s, result.vt.view())?;
+    if let Some(tolerance) = options.tolerance
+        && error.to_f64() > tolerance
+    {
+        return Err(Error::NotConverged);
+    }
+    if !compute_u {
+        result.u = Array2::zeros([0, 0]);
+    }
+    if !compute_vt {
+        result.vt = Array2::zeros([0, 0]);
+    }
+    Ok((result, error))
 }
 
 /// Run randomized SVD independently over each 2D slice of a 3D tensor.

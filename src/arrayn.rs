@@ -1,7 +1,5 @@
 //! Dynamic-rank row-major arrays and views.
 
-use core::marker::PhantomData;
-
 use crate::error::{Error, Result};
 use crate::numeric::Float;
 use crate::view2::validate_view;
@@ -26,12 +24,10 @@ pub struct ArrayViewN<'a, T> {
 /// Mutable dynamic-rank strided view.
 #[derive(Debug)]
 pub struct ArrayViewMutN<'a, T> {
-    ptr: *mut T,
-    len: usize,
+    data: &'a mut [T],
     shape: Vec<usize>,
     strides: Vec<isize>,
     offset: isize,
-    marker: PhantomData<&'a mut [T]>,
 }
 
 impl<T> ArrayN<T> {
@@ -97,12 +93,10 @@ impl<T> ArrayN<T> {
     /// Mutable dynamic-rank view.
     pub fn view_mut(&mut self) -> ArrayViewMutN<'_, T> {
         ArrayViewMutN {
-            ptr: self.data.as_mut_ptr(),
-            len: self.data.len(),
+            data: &mut self.data,
             shape: self.shape.clone(),
             strides: self.strides.clone(),
             offset: 0,
-            marker: PhantomData,
         }
     }
 
@@ -228,12 +222,10 @@ impl<'a, T> ArrayViewMutN<'a, T> {
     ) -> Result<Self> {
         validate_view(data.len(), &shape, &strides, offset)?;
         Ok(Self {
-            ptr: data.as_mut_ptr(),
-            len: data.len(),
+            data,
             shape,
             strides,
             offset,
-            marker: PhantomData,
         })
     }
 
@@ -245,8 +237,7 @@ impl<'a, T> ArrayViewMutN<'a, T> {
     /// Immutable view over the same region.
     pub fn as_view(&self) -> ArrayViewN<'_, T> {
         ArrayViewN {
-            // SAFETY: `ptr` and `len` originate from a valid mutable slice.
-            data: unsafe { core::slice::from_raw_parts(self.ptr.cast_const(), self.len) },
+            data: self.data,
             shape: &self.shape,
             strides: &self.strides,
             offset: self.offset,

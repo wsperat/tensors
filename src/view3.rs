@@ -1,6 +1,5 @@
 //! Three-dimensional strided array views.
 
-use core::marker::PhantomData;
 use core::ops::{Index, IndexMut};
 
 use crate::error::{Error, Result};
@@ -18,12 +17,10 @@ pub struct ArrayView3<'a, T> {
 /// Mutable 3D array view.
 #[derive(Debug)]
 pub struct ArrayViewMut3<'a, T> {
-    pub(crate) ptr: *mut T,
-    pub(crate) len: usize,
+    pub(crate) data: &'a mut [T],
     pub(crate) shape: [usize; 3],
     pub(crate) strides: [isize; 3],
     pub(crate) offset: isize,
-    pub(crate) marker: PhantomData<&'a mut [T]>,
 }
 
 impl<'a, T> ArrayView3<'a, T> {
@@ -137,12 +134,10 @@ impl<'a, T> ArrayViewMut3<'a, T> {
     ) -> Result<Self> {
         validate_view(data.len(), &shape, &strides, offset)?;
         Ok(Self {
-            ptr: data.as_mut_ptr(),
-            len: data.len(),
+            data,
             shape,
             strides,
             offset,
-            marker: PhantomData,
         })
     }
 
@@ -153,12 +148,10 @@ impl<'a, T> ArrayViewMut3<'a, T> {
         offset: isize,
     ) -> Self {
         Self {
-            ptr: data.as_mut_ptr(),
-            len: data.len(),
+            data,
             shape,
             strides,
             offset,
-            marker: PhantomData,
         }
     }
 
@@ -170,8 +163,7 @@ impl<'a, T> ArrayViewMut3<'a, T> {
     /// Immutable view over the same region.
     pub fn as_view(&self) -> ArrayView3<'_, T> {
         ArrayView3 {
-            // SAFETY: `ptr` and `len` originate from a valid mutable slice.
-            data: unsafe { core::slice::from_raw_parts(self.ptr.cast_const(), self.len) },
+            data: self.data,
             shape: self.shape,
             strides: self.strides,
             offset: self.offset,
@@ -180,18 +172,17 @@ impl<'a, T> ArrayViewMut3<'a, T> {
 
     /// Get an element reference.
     pub fn get(&self, i: usize, j: usize, k: usize) -> Option<&T> {
-        (i < self.shape[0] && j < self.shape[1] && k < self.shape[2]).then(|| {
-            // SAFETY: checked bounds plus validated strides keep the index in range.
-            unsafe { &*self.ptr.add(self.linear_index(i, j, k)) }
-        })
+        (i < self.shape[0] && j < self.shape[1] && k < self.shape[2])
+            .then(|| &self.data[self.linear_index(i, j, k)])
     }
 
     /// Get a mutable element reference.
     pub fn get_mut(&mut self, i: usize, j: usize, k: usize) -> Option<&mut T> {
-        (i < self.shape[0] && j < self.shape[1] && k < self.shape[2]).then(|| {
-            // SAFETY: checked bounds plus `&mut self` uniqueness.
-            unsafe { &mut *self.ptr.add(self.linear_index(i, j, k)) }
-        })
+        if i >= self.shape[0] || j >= self.shape[1] || k >= self.shape[2] {
+            return None;
+        }
+        let index = self.linear_index(i, j, k);
+        Some(&mut self.data[index])
     }
 
     /// Extract a mutable 2D matrix view by fixing one axis.
@@ -204,11 +195,8 @@ impl<'a, T> ArrayViewMut3<'a, T> {
         }
         let axes: Vec<usize> = (0..3).filter(|&candidate| candidate != axis).collect();
         let offset = self.offset + index as isize * self.strides[axis];
-        // SAFETY: this temporary slice covers the same allocation and the view
-        // metadata preserves bounds. Borrow lifetime is tied to `&mut self`.
-        let slice = unsafe { core::slice::from_raw_parts_mut(self.ptr, self.len) };
         ArrayViewMut2::new(
-            slice,
+            &mut *self.data,
             [self.shape[axes[0]], self.shape[axes[1]]],
             [self.strides[axes[0]], self.strides[axes[1]]],
             offset,

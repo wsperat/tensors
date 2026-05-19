@@ -68,6 +68,55 @@ fn array3_extracts_matrix_views_on_each_axis() {
 }
 
 #[test]
+fn array3_elementwise_operations_and_reductions_work() {
+    let mut a = Array3::from_vec([1, 2, 2], vec![1.0, -2.0, 3.0, -4.0]).unwrap();
+    let b = Array3::from_vec([1, 2, 2], vec![2.0, 4.0, 6.0, 8.0]).unwrap();
+
+    a.add_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[3.0, 2.0, 9.0, 4.0]);
+
+    a.sub_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[1.0, -2.0, 3.0, -4.0]);
+
+    a.axpy(0.5, b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[2.0, 0.0, 6.0, 0.0]);
+
+    a.mul_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[4.0, 0.0, 36.0, 0.0]);
+
+    a.div_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[2.0, 0.0, 6.0, 0.0]);
+
+    a.zip_map_inplace(b.view(), |left, right| left - right)
+        .unwrap();
+    assert_eq!(a.as_slice(), &[0.0, -4.0, 0.0, -8.0]);
+    assert_close(a.sum(), -12.0);
+    assert_close(a.mean(), -3.0);
+    assert_close(a.max_abs(), 8.0);
+    assert_close(a.norm_frobenius(), (80.0_f64).sqrt());
+    assert_close(a.dot(b.view()).unwrap(), -80.0);
+}
+
+#[test]
+fn array3_random_fills_are_repeatable() {
+    let mut a = Array3::<f64>::zeros([2, 2, 2]);
+    let mut b = Array3::<f64>::zeros([2, 2, 2]);
+    let mut c = Array3::<f64>::zeros([2, 2, 2]);
+
+    a.fill_uniform(321);
+    b.fill_uniform(321);
+    c.fill_randn(321);
+
+    assert_eq!(a.as_slice(), b.as_slice());
+    assert!(
+        a.as_slice()
+            .iter()
+            .all(|&value| (0.0..1.0).contains(&value))
+    );
+    assert_ne!(a.as_slice(), c.as_slice());
+}
+
+#[test]
 fn level1_kernels_match_expected_values() {
     let x = [1.0, 2.0, 3.0];
     let mut y = [4.0, 5.0, 6.0];

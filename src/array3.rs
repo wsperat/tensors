@@ -4,6 +4,7 @@ use core::ops::{Index, IndexMut};
 
 use crate::error::{Error, Result};
 use crate::numeric::Float;
+use crate::rand::SmallRng;
 use crate::view2::{ArrayView2, ArrayViewMut2};
 use crate::view3::{ArrayView3, ArrayViewMut3};
 
@@ -163,6 +164,11 @@ impl<T: Clone> Array3<T> {
             shape,
         }
     }
+
+    /// Clone into compact row-major storage.
+    pub fn clone_contiguous(view: ArrayView3<'_, T>) -> Self {
+        Self::from_fn(view.shape(), |i, j, k| view[(i, j, k)].clone())
+    }
 }
 
 impl<T: Float> Array3<T> {
@@ -174,6 +180,147 @@ impl<T: Float> Array3<T> {
     /// Array filled with ones.
     pub fn ones(shape: [usize; 3]) -> Self {
         Self::filled(shape, T::one())
+    }
+
+    /// Allocate another array with the same shape, filled with zeros.
+    pub fn zeros_like(&self) -> Self {
+        Self::zeros(self.shape)
+    }
+
+    /// Scale in place.
+    pub fn scale(&mut self, alpha: T) {
+        for value in &mut self.data {
+            *value *= alpha;
+        }
+    }
+
+    /// In-place addition.
+    pub fn add_assign_view(&mut self, other: ArrayView3<'_, T>) -> Result<()> {
+        self.zip_map_inplace(other, |left, right| left + right)
+    }
+
+    /// In-place subtraction.
+    pub fn sub_assign_view(&mut self, other: ArrayView3<'_, T>) -> Result<()> {
+        self.zip_map_inplace(other, |left, right| left - right)
+    }
+
+    /// Hadamard product in place.
+    pub fn mul_assign_view(&mut self, other: ArrayView3<'_, T>) -> Result<()> {
+        self.zip_map_inplace(other, |left, right| left * right)
+    }
+
+    /// In-place elementwise division.
+    pub fn div_assign_view(&mut self, other: ArrayView3<'_, T>) -> Result<()> {
+        self.zip_map_inplace(other, |left, right| left / right)
+    }
+
+    /// Compute `self += alpha * x`.
+    pub fn axpy(&mut self, alpha: T, x: ArrayView3<'_, T>) -> Result<()> {
+        if self.shape != x.shape() {
+            return Err(Error::shape(self.shape, x.shape()));
+        }
+        for i in 0..self.shape[0] {
+            for j in 0..self.shape[1] {
+                for k in 0..self.shape[2] {
+                    self[(i, j, k)] += alpha * x[(i, j, k)];
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Map values in place.
+    pub fn map_inplace(&mut self, mut f: impl FnMut(T) -> T) {
+        for value in &mut self.data {
+            *value = f(*value);
+        }
+    }
+
+    /// Zip-map another view into this array in place.
+    pub fn zip_map_inplace(
+        &mut self,
+        other: ArrayView3<'_, T>,
+        mut f: impl FnMut(T, T) -> T,
+    ) -> Result<()> {
+        if self.shape != other.shape() {
+            return Err(Error::shape(self.shape, other.shape()));
+        }
+        for i in 0..self.shape[0] {
+            for j in 0..self.shape[1] {
+                for k in 0..self.shape[2] {
+                    self[(i, j, k)] = f(self[(i, j, k)], other[(i, j, k)]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fill with deterministic uniform random values in `[0, 1)`.
+    pub fn fill_uniform(&mut self, seed: u64) {
+        let mut rng = SmallRng::new(seed);
+        for value in &mut self.data {
+            *value = rng.uniform();
+        }
+    }
+
+    /// Fill with deterministic standard-normal random values.
+    pub fn fill_randn(&mut self, seed: u64) {
+        let mut rng = SmallRng::new(seed);
+        for value in &mut self.data {
+            *value = rng.normal();
+        }
+    }
+
+    /// Sum all elements.
+    pub fn sum(&self) -> T {
+        self.data.iter().copied().sum()
+    }
+
+    /// Mean of all elements, or zero for an empty array.
+    pub fn mean(&self) -> T {
+        if self.is_empty() {
+            T::zero()
+        } else {
+            self.sum() / T::from_f64(self.len() as f64)
+        }
+    }
+
+    /// Frobenius norm.
+    pub fn norm_frobenius(&self) -> T {
+        self.data
+            .iter()
+            .copied()
+            .map(|value| value * value)
+            .sum::<T>()
+            .sqrt()
+    }
+
+    /// Maximum absolute element, or zero for an empty array.
+    pub fn max_abs(&self) -> T {
+        self.data
+            .iter()
+            .copied()
+            .map(T::abs)
+            .fold(
+                T::zero(),
+                |best, value| if value > best { value } else { best },
+            )
+    }
+
+    /// Dot product of two tensors treated as flattened row-major buffers.
+    pub fn dot(&self, other: ArrayView3<'_, T>) -> Result<T> {
+        if self.shape != other.shape() {
+            return Err(Error::shape(self.shape, other.shape()));
+        }
+        let mut sum = T::zero();
+        for i in 0..self.shape[0] {
+            for j in 0..self.shape[1] {
+                for k in 0..self.shape[2] {
+                    sum += self[(i, j, k)] * other[(i, j, k)];
+                }
+            }
+        }
+        Ok(sum)
     }
 }
 

@@ -21,3 +21,12 @@ or feature rows repeatedly, and row-major storage fits Rust slices and cache
 friendly row kernels well. Column-major algorithms remain cheap through
 transpose views and explicit packing hooks can be added without changing the
 public model.
+
+## Quality gates
+
+Run the core checks with:
+
+```sh
+cargo test
+cargo clippy -- -D unsafe-code
+```

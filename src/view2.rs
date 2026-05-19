@@ -1,6 +1,5 @@
 //! Two-dimensional strided array views.
 
-use core::marker::PhantomData;
 use core::ops::{Index, IndexMut};
 
 use crate::error::{Error, Result};
@@ -17,12 +16,10 @@ pub struct ArrayView2<'a, T> {
 /// Mutable 2D array view.
 #[derive(Debug)]
 pub struct ArrayViewMut2<'a, T> {
-    pub(crate) ptr: *mut T,
-    pub(crate) len: usize,
+    pub(crate) data: &'a mut [T],
     pub(crate) shape: [usize; 2],
     pub(crate) strides: [isize; 2],
     pub(crate) offset: isize,
-    pub(crate) marker: PhantomData<&'a mut [T]>,
 }
 
 impl<'a, T> ArrayView2<'a, T> {
@@ -196,12 +193,10 @@ impl<'a, T> ArrayViewMut2<'a, T> {
     ) -> Result<Self> {
         validate_view(data.len(), &shape, &strides, offset)?;
         Ok(Self {
-            ptr: data.as_mut_ptr(),
-            len: data.len(),
+            data,
             shape,
             strides,
             offset,
-            marker: PhantomData,
         })
     }
 
@@ -212,12 +207,10 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         offset: isize,
     ) -> Self {
         Self {
-            ptr: data.as_mut_ptr(),
-            len: data.len(),
+            data,
             shape,
             strides,
             offset,
-            marker: PhantomData,
         }
     }
 
@@ -266,9 +259,7 @@ impl<'a, T> ArrayViewMut2<'a, T> {
     /// Immutable view over the same region.
     pub fn as_view(&self) -> ArrayView2<'_, T> {
         ArrayView2 {
-            // SAFETY: `ptr` and `len` originate from a valid mutable slice and
-            // the returned shared borrow is tied to `&self`.
-            data: unsafe { core::slice::from_raw_parts(self.ptr.cast_const(), self.len) },
+            data: self.data,
             shape: self.shape,
             strides: self.strides,
             offset: self.offset,
@@ -281,10 +272,8 @@ impl<'a, T> ArrayViewMut2<'a, T> {
             return None;
         }
         let start = self.offset as usize;
-        // SAFETY: `ptr` and `len` originate from a valid mutable slice,
-        // validated metadata keeps the compact span in range, and `&mut self`
-        // guarantees uniqueness for the returned borrow.
-        Some(unsafe { core::slice::from_raw_parts_mut(self.ptr.add(start), self.len()) })
+        let end = start + self.len();
+        Some(&mut self.data[start..end])
     }
 
     /// Get an immutable element reference.
@@ -293,8 +282,7 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         if row >= self.rows() || col >= self.cols() {
             return None;
         }
-        // SAFETY: checked bounds plus validated strides keep the index in range.
-        Some(unsafe { &*self.ptr.add(self.linear_index(row, col)) })
+        Some(&self.data[self.linear_index(row, col)])
     }
 
     /// Get a mutable element reference.
@@ -303,19 +291,17 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         if row >= self.rows() || col >= self.cols() {
             return None;
         }
-        // SAFETY: checked bounds plus `&mut self` uniqueness.
-        Some(unsafe { &mut *self.ptr.add(self.linear_index(row, col)) })
+        let index = self.linear_index(row, col);
+        Some(&mut self.data[index])
     }
 
     /// Return a transpose view without copying.
     pub fn transpose(self) -> Self {
         Self {
-            ptr: self.ptr,
-            len: self.len,
+            data: self.data,
             shape: [self.shape[1], self.shape[0]],
             strides: [self.strides[1], self.strides[0]],
             offset: self.offset,
-            marker: PhantomData,
         }
     }
 
@@ -324,13 +310,14 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         if row >= self.rows() {
             return Err(Error::IndexOutOfBounds);
         }
+        let cols = self.cols();
+        let strides = self.strides;
+        let offset = self.offset + row as isize * strides[0];
         Ok(ArrayViewMut2 {
-            ptr: self.ptr,
-            len: self.len,
-            shape: [1, self.cols()],
-            strides: self.strides,
-            offset: self.offset + row as isize * self.strides[0],
-            marker: PhantomData,
+            data: &mut *self.data,
+            shape: [1, cols],
+            strides,
+            offset,
         })
     }
 
@@ -339,13 +326,14 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         if col >= self.cols() {
             return Err(Error::IndexOutOfBounds);
         }
+        let rows = self.rows();
+        let strides = self.strides;
+        let offset = self.offset + col as isize * strides[1];
         Ok(ArrayViewMut2 {
-            ptr: self.ptr,
-            len: self.len,
-            shape: [self.rows(), 1],
-            strides: self.strides,
-            offset: self.offset + col as isize * self.strides[1],
-            marker: PhantomData,
+            data: &mut *self.data,
+            shape: [rows, 1],
+            strides,
+            offset,
         })
     }
 
@@ -354,13 +342,14 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         if start > end || end > self.rows() {
             return Err(Error::IndexOutOfBounds);
         }
+        let cols = self.cols();
+        let strides = self.strides;
+        let offset = self.offset + start as isize * strides[0];
         Ok(ArrayViewMut2 {
-            ptr: self.ptr,
-            len: self.len,
-            shape: [end - start, self.cols()],
-            strides: self.strides,
-            offset: self.offset + start as isize * self.strides[0],
-            marker: PhantomData,
+            data: &mut *self.data,
+            shape: [end - start, cols],
+            strides,
+            offset,
         })
     }
 
@@ -369,13 +358,14 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         if start > end || end > self.cols() {
             return Err(Error::IndexOutOfBounds);
         }
+        let rows = self.rows();
+        let strides = self.strides;
+        let offset = self.offset + start as isize * strides[1];
         Ok(ArrayViewMut2 {
-            ptr: self.ptr,
-            len: self.len,
-            shape: [self.rows(), end - start],
-            strides: self.strides,
-            offset: self.offset + start as isize * self.strides[1],
-            marker: PhantomData,
+            data: &mut *self.data,
+            shape: [rows, end - start],
+            strides,
+            offset,
         })
     }
 

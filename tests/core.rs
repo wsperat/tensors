@@ -1,10 +1,10 @@
 use tensors::{
     Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
-    RowScaledOperator, ScratchBuffer, Workspace, approx_reconstruction_error, axpy,
-    batch_randomized_svd, center_columns_inplace, column_means, column_variances, dot, eigh_small,
-    explained_variance_ratio, gemm, matmul, norm_l2, pack_block, qr, randomized_range_finder,
-    reorthogonalize, scale_columns_inplace, standardize_columns_inplace, svd_small, thin_qr,
-    unpack_block,
+    RowScaledOperator, ScratchBuffer, StandardizedOperator, Workspace, approx_reconstruction_error,
+    axpy, batch_randomized_svd, center_columns_inplace, centered_rows, column_means,
+    column_variances, dot, eigh_small, explained_variance_ratio, gemm, matmul, norm_l2, pack_block,
+    qr, randomized_range_finder, reorthogonalize, row_means, row_variances, scale_columns_inplace,
+    standardize_columns_inplace, standardize_rows_inplace, svd_small, thin_qr, unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -242,6 +242,23 @@ fn preprocessing_helpers_center_scale_and_standardize() {
     assert_close(standard_scales[0], (8.0_f64 / 3.0).sqrt());
     assert_close(column_means(standardized.view())[0], 0.0);
     assert_close(column_means(standardized.view())[1], 0.0);
+
+    let row_means = row_means(a.view());
+    assert_eq!(row_means, vec![1.5, 4.5, 7.5]);
+    let row_variances = row_variances(a.view(), &row_means).unwrap();
+    assert_eq!(row_variances, vec![0.25, 2.25, 6.25]);
+
+    let row_centered = centered_rows(a.view());
+    assert_eq!(row_centered.as_slice(), &[-0.5, 0.5, -1.5, 1.5, -2.5, 2.5]);
+
+    let mut row_standardized = a.clone();
+    let (means, scales) = standardize_rows_inplace(row_standardized.view_mut()).unwrap();
+    assert_eq!(means, row_means);
+    assert_eq!(scales, vec![0.5, 1.5, 2.5]);
+    assert_eq!(
+        row_standardized.as_slice(),
+        &[-1.0, 1.0, -1.0, 1.0, -1.0, 1.0]
+    );
 }
 
 #[test]
@@ -339,6 +356,15 @@ fn lazy_preprocessing_operators_match_materialized_results() {
     let col_scaled = ColumnScaledOperator::new(a.clone(), vec![2.0, 0.5, 1.0]);
     col_scaled.matvec(&[1.0, 2.0, -1.0], &mut y).unwrap();
     assert_eq!(y, [0.0, 4.0]);
+
+    let standardized =
+        StandardizedOperator::new(a.clone(), vec![2.0, 4.0, 6.0], vec![1.0, 2.0, 2.0]);
+    standardized.matvec(&[1.0, 2.0, -2.0], &mut y).unwrap();
+    assert_eq!(y, [-1.0, 1.0]);
+
+    let mut z = [0.0; 3];
+    standardized.t_matvec(&[1.0, -1.0], &mut z).unwrap();
+    assert_eq!(z, [-2.0, -2.0, -2.0]);
 
     let row_scaled = RowScaledOperator::new(a, vec![2.0, 0.5]);
     row_scaled.matvec(&[1.0, 0.0, -1.0], &mut y).unwrap();

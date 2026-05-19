@@ -543,6 +543,91 @@ impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for RowScaledOperator<A, 
     }
 }
 
+/// Lazy column-standardized operator representing `(A - means) * diag(1 / scales)`.
+#[derive(Clone, Debug)]
+pub struct StandardizedOperator<A, T> {
+    inner: A,
+    means: Vec<T>,
+    scales: Vec<T>,
+}
+
+impl<A, T: Float> StandardizedOperator<A, T> {
+    /// Create a column-standardized wrapper with one mean and scale per column.
+    pub fn new(inner: A, means: Vec<T>, scales: Vec<T>) -> Self {
+        Self {
+            inner,
+            means,
+            scales,
+        }
+    }
+
+    /// Borrow the column means used by this operator.
+    pub fn means(&self) -> &[T] {
+        &self.means
+    }
+
+    /// Borrow the column scales used by this operator.
+    pub fn scales(&self) -> &[T] {
+        &self.scales
+    }
+}
+
+impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for StandardizedOperator<A, T> {
+    fn rows(&self) -> usize {
+        self.inner.rows()
+    }
+
+    fn cols(&self) -> usize {
+        self.inner.cols()
+    }
+
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        validate_standardized_parts(self.cols(), &self.means, &self.scales)?;
+        if x.len() != self.cols() {
+            return Err(Error::shape(vec![self.cols()], vec![x.len()]));
+        }
+        let scaled = x
+            .iter()
+            .zip(&self.scales)
+            .map(|(&value, &scale)| value / scale)
+            .collect::<Vec<_>>();
+        self.inner.matvec(&scaled, y)?;
+        let correction: T = self
+            .means
+            .iter()
+            .zip(&scaled)
+            .map(|(&mean, &xj)| mean * xj)
+            .sum();
+        for yi in y {
+            *yi -= correction;
+        }
+        Ok(())
+    }
+
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        validate_standardized_parts(self.cols(), &self.means, &self.scales)?;
+        self.inner.t_matvec(x, y)?;
+        let total: T = x.iter().copied().sum();
+        for ((yj, &mean), &scale) in y.iter_mut().zip(&self.means).zip(&self.scales) {
+            *yj = (*yj - mean * total) / scale;
+        }
+        Ok(())
+    }
+}
+
+fn validate_standardized_parts<T: Float>(cols: usize, means: &[T], scales: &[T]) -> Result<()> {
+    if means.len() != cols {
+        return Err(Error::shape(vec![cols], vec![means.len()]));
+    }
+    if scales.len() != cols {
+        return Err(Error::shape(vec![cols], vec![scales.len()]));
+    }
+    if scales.iter().any(|&scale| scale == T::zero()) {
+        return Err(Error::NumericalFailure("standardization scale is zero"));
+    }
+    Ok(())
+}
+
 /// Options for randomized SVD.
 #[derive(Clone, Debug)]
 pub struct RandomizedSvdOptions {

@@ -61,6 +61,26 @@ pub fn column_variances<T: Float>(a: ArrayView2<'_, T>, means: &[T]) -> Result<V
     Ok(variances)
 }
 
+/// Population variance of each row.
+pub fn row_variances<T: Float>(a: ArrayView2<'_, T>, means: &[T]) -> Result<Vec<T>> {
+    if means.len() != a.rows() {
+        return Err(Error::shape(vec![a.rows()], vec![means.len()]));
+    }
+    if a.cols() == 0 {
+        return Ok(vec![T::zero(); a.rows()]);
+    }
+    let denom = T::from_f64(a.cols() as f64);
+    let mut variances = vec![T::zero(); a.rows()];
+    for i in 0..a.rows() {
+        for j in 0..a.cols() {
+            let centered = a[(i, j)] - means[i];
+            variances[i] += centered * centered;
+        }
+        variances[i] /= denom;
+    }
+    Ok(variances)
+}
+
 /// Subtract column means in place.
 pub fn center_columns_inplace<T: Float>(mut a: ArrayViewMut2<'_, T>, means: &[T]) -> Result<()> {
     if means.len() != a.cols() {
@@ -140,8 +160,39 @@ pub fn standardize_columns_inplace<T: Float>(
     Ok((means, scales))
 }
 
+/// Center and divide rows by their standard deviations in place.
+///
+/// Rows with zero variance are centered and left unscaled.
+pub fn standardize_rows_inplace<T: Float>(mut a: ArrayViewMut2<'_, T>) -> Result<(Vec<T>, Vec<T>)> {
+    let means = row_means(a.as_view());
+    let variances = row_variances(a.as_view(), &means)?;
+    let scales = variances
+        .iter()
+        .copied()
+        .map(|variance| {
+            if variance == T::zero() {
+                T::one()
+            } else {
+                variance.sqrt()
+            }
+        })
+        .collect::<Vec<_>>();
+    for i in 0..a.rows() {
+        for j in 0..a.cols() {
+            a[(i, j)] = (a[(i, j)] - means[i]) / scales[i];
+        }
+    }
+    Ok((means, scales))
+}
+
 /// Return a centered copy with column means removed.
 pub fn centered_columns<T: Float>(a: ArrayView2<'_, T>) -> Array2<T> {
     let means = column_means(a);
     Array2::from_fn(a.shape(), |i, j| a[(i, j)] - means[j])
+}
+
+/// Return a centered copy with row means removed.
+pub fn centered_rows<T: Float>(a: ArrayView2<'_, T>) -> Array2<T> {
+    let means = row_means(a);
+    Array2::from_fn(a.shape(), |i, j| a[(i, j)] - means[i])
 }

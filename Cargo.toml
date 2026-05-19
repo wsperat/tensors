@@ -9,13 +9,13 @@ readme = "README.md"
 keywords = ["tensor", "matrix", "linear-algebra", "svd", "numpy"]
 categories = ["science", "mathematics", "data-structures"]
 
-[dependencies]
-pulp = "0.22.2"
-rayon = "1.12.0"
-
 exclude = [
  ".github/*",
  "examples/*",
  "target/*",
  ".ignore"
 ]
+
+[dependencies]
+pulp = "0.22.2"
+rayon = "1.12.0"

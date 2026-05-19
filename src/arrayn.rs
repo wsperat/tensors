@@ -13,11 +13,11 @@ pub struct ArrayN<T> {
 }
 
 /// Immutable dynamic-rank strided view.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ArrayViewN<'a, T> {
     data: &'a [T],
-    shape: &'a [usize],
-    strides: &'a [isize],
+    shape: Vec<usize>,
+    strides: Vec<isize>,
     offset: isize,
 }
 
@@ -84,8 +84,8 @@ impl<T> ArrayN<T> {
     pub fn view(&self) -> ArrayViewN<'_, T> {
         ArrayViewN {
             data: &self.data,
-            shape: &self.shape,
-            strides: &self.strides,
+            shape: self.shape.clone(),
+            strides: self.strides.clone(),
             offset: 0,
         }
     }
@@ -103,6 +103,35 @@ impl<T> ArrayN<T> {
     /// Get an element reference.
     pub fn get(&self, index: &[usize]) -> Option<&T> {
         self.linear_index(index).map(|idx| &self.data[idx])
+    }
+
+    /// Fix one axis at `index`, returning a lower-rank immutable view.
+    pub fn slice_axis(&self, axis: usize, index: usize) -> Result<ArrayViewN<'_, T>> {
+        self.view().slice_axis(axis, index)
+    }
+
+    /// Fix one axis at `index`, returning a lower-rank mutable view.
+    pub fn slice_axis_mut(&mut self, axis: usize, index: usize) -> Result<ArrayViewMutN<'_, T>> {
+        if axis >= self.ndim() {
+            return Err(Error::AxisOutOfBounds {
+                axis,
+                ndim: self.ndim(),
+            });
+        }
+        if index >= self.shape[axis] {
+            return Err(Error::IndexOutOfBounds);
+        }
+        let mut shape = self.shape.clone();
+        let mut strides = self.strides.clone();
+        let offset = index as isize * strides[axis];
+        shape.remove(axis);
+        strides.remove(axis);
+        Ok(ArrayViewMutN {
+            data: &mut self.data,
+            shape,
+            strides,
+            offset,
+        })
     }
 
     /// Get a mutable element reference.
@@ -161,20 +190,20 @@ impl<'a, T> ArrayViewN<'a, T> {
         validate_view(data.len(), shape, strides, offset)?;
         Ok(Self {
             data,
-            shape,
-            strides,
+            shape: shape.to_vec(),
+            strides: strides.to_vec(),
             offset,
         })
     }
 
     /// Shape.
     pub fn shape(&self) -> &[usize] {
-        self.shape
+        &self.shape
     }
 
     /// Strides in elements.
     pub fn strides(&self) -> &[isize] {
-        self.strides
+        &self.strides
     }
 
     /// Number of dimensions.
@@ -194,7 +223,7 @@ impl<'a, T> ArrayViewN<'a, T> {
 
     /// Whether the view is compact row-major contiguous.
     pub fn is_contiguous(&self) -> bool {
-        is_compact_row_major(self.shape, self.strides)
+        is_compact_row_major(&self.shape, &self.strides)
     }
 
     /// Borrow the backing slice if this view covers it contiguously.
@@ -212,12 +241,36 @@ impl<'a, T> ArrayViewN<'a, T> {
         self.linear_index(index).map(|idx| &self.data[idx])
     }
 
+    /// Fix one axis at `index`, returning a lower-rank view.
+    pub fn slice_axis(&self, axis: usize, index: usize) -> Result<Self> {
+        if axis >= self.ndim() {
+            return Err(Error::AxisOutOfBounds {
+                axis,
+                ndim: self.ndim(),
+            });
+        }
+        if index >= self.shape[axis] {
+            return Err(Error::IndexOutOfBounds);
+        }
+        let mut shape = self.shape.clone();
+        let mut strides = self.strides.clone();
+        let offset = self.offset + index as isize * strides[axis];
+        shape.remove(axis);
+        strides.remove(axis);
+        Ok(Self {
+            data: self.data,
+            shape,
+            strides,
+            offset,
+        })
+    }
+
     fn linear_index(&self, index: &[usize]) -> Option<usize> {
         if index.len() != self.ndim() {
             return None;
         }
         let mut linear = self.offset;
-        for ((&idx, &dim), &stride) in index.iter().zip(self.shape).zip(self.strides) {
+        for ((&idx, &dim), &stride) in index.iter().zip(&self.shape).zip(&self.strides) {
             if idx >= dim {
                 return None;
             }
@@ -288,8 +341,8 @@ impl<'a, T> ArrayViewMutN<'a, T> {
     pub fn as_view(&self) -> ArrayViewN<'_, T> {
         ArrayViewN {
             data: self.data,
-            shape: &self.shape,
-            strides: &self.strides,
+            shape: self.shape.clone(),
+            strides: self.strides.clone(),
             offset: self.offset,
         }
     }
@@ -303,6 +356,30 @@ impl<'a, T> ArrayViewMutN<'a, T> {
     pub fn get_mut(&mut self, index: &[usize]) -> Option<&mut T> {
         let linear = self.linear_index(index)?;
         Some(&mut self.data[linear])
+    }
+
+    /// Fix one axis at `index`, returning a lower-rank mutable view.
+    pub fn slice_axis_mut(&mut self, axis: usize, index: usize) -> Result<ArrayViewMutN<'_, T>> {
+        if axis >= self.ndim() {
+            return Err(Error::AxisOutOfBounds {
+                axis,
+                ndim: self.ndim(),
+            });
+        }
+        if index >= self.shape[axis] {
+            return Err(Error::IndexOutOfBounds);
+        }
+        let mut shape = self.shape.clone();
+        let mut strides = self.strides.clone();
+        let offset = self.offset + index as isize * strides[axis];
+        shape.remove(axis);
+        strides.remove(axis);
+        Ok(ArrayViewMutN {
+            data: &mut *self.data,
+            shape,
+            strides,
+            offset,
+        })
     }
 
     fn linear_index(&self, index: &[usize]) -> Option<usize> {

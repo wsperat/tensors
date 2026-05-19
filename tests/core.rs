@@ -139,6 +139,11 @@ fn arrayn_views_and_mutation_work() {
     assert!(view.is_contiguous());
     assert_eq!(view.as_slice(), Some(a.as_slice()));
 
+    let plane = view.slice_axis(1, 2).unwrap();
+    assert_eq!(plane.shape(), &[2, 4]);
+    assert_eq!(plane.strides(), &[12, 1]);
+    assert_eq!(plane.get(&[1, 3]), Some(&23));
+
     {
         let mut view_mut = a.view_mut();
         assert_eq!(view_mut.shape(), &[2, 3, 4]);
@@ -146,11 +151,17 @@ fn arrayn_views_and_mutation_work() {
         assert!(view_mut.is_contiguous());
         assert_eq!(view_mut.get(&[0, 1, 2]), Some(&6));
         *view_mut.get_mut(&[0, 1, 2]).unwrap() = 99;
+        *view_mut
+            .slice_axis_mut(0, 1)
+            .unwrap()
+            .get_mut(&[2, 3])
+            .unwrap() = 77;
         view_mut.as_mut_slice().unwrap()[0] = -1;
     }
 
     assert_eq!(a.get(&[0, 1, 2]), Some(&99));
     assert_eq!(a.get(&[0, 0, 0]), Some(&-1));
+    assert_eq!(a.get(&[1, 2, 3]), Some(&77));
 }
 
 #[test]

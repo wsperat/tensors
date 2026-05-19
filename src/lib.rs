@@ -69,12 +69,13 @@ mod linalg;
 mod numeric;
 mod preprocessing;
 mod rand;
+mod sparse;
 mod view2;
 mod view3;
 mod workspace;
 
 pub use array2::Array2;
-pub use array3::{Array3, Axis3};
+pub use array3::{Array3, Axis3, fold_view, unfold_view};
 pub use arrayn::{ArrayN, ArrayViewMutN, ArrayViewN};
 pub use error::{Error, Result};
 pub use linalg::{
@@ -92,6 +93,7 @@ pub use preprocessing::{
     column_variances, row_means, row_variances, scale_columns_inplace, scale_rows_inplace,
     standardize_columns_inplace, standardize_rows_inplace,
 };
+pub use sparse::CsrMatrix;
 pub use view2::{ArrayView2, ArrayViewMut2};
 pub use view3::{ArrayView3, ArrayViewMut3};
 pub use workspace::{ScratchBuffer, Workspace};

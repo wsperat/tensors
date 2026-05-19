@@ -2,6 +2,7 @@
 
 use core::ops::{Index, IndexMut};
 
+use crate::array2::Array2;
 use crate::error::{Error, Result};
 use crate::numeric::Float;
 use crate::rand::SmallRng;
@@ -233,6 +234,62 @@ impl<T: Clone> Array3<T> {
     pub fn clone_contiguous(view: ArrayView3<'_, T>) -> Self {
         Self::from_fn(view.shape(), |i, j, k| view[(i, j, k)].clone())
     }
+
+    /// Unfold the tensor along `axis` into a row-major matrix.
+    ///
+    /// For shape `[i, j, k]`, mode-0 unfolding has shape `[i, j * k]`,
+    /// mode-1 has shape `[j, i * k]`, and mode-2 has shape `[k, i * j]`.
+    pub fn unfold(&self, axis: Axis3) -> Array2<T> {
+        unfold_view(self.view(), axis)
+    }
+
+    /// Fold a mode-unfolded matrix back into a tensor with `shape`.
+    pub fn fold(axis: Axis3, shape: [usize; 3], matrix: ArrayView2<'_, T>) -> Result<Self> {
+        fold_view(axis, shape, matrix)
+    }
+}
+
+/// Unfold a 3D tensor view along `axis` into a row-major matrix.
+pub fn unfold_view<T: Clone>(a: ArrayView3<'_, T>, axis: Axis3) -> Array2<T> {
+    let shape = a.shape();
+    match axis {
+        Axis3::Axis0 => Array2::from_fn([shape[0], shape[1] * shape[2]], |row, col| {
+            let j = col / shape[2];
+            let k = col % shape[2];
+            a[(row, j, k)].clone()
+        }),
+        Axis3::Axis1 => Array2::from_fn([shape[1], shape[0] * shape[2]], |row, col| {
+            let i = col / shape[2];
+            let k = col % shape[2];
+            a[(i, row, k)].clone()
+        }),
+        Axis3::Axis2 => Array2::from_fn([shape[2], shape[0] * shape[1]], |row, col| {
+            let i = col / shape[1];
+            let j = col % shape[1];
+            a[(i, j, row)].clone()
+        }),
+    }
+}
+
+/// Fold a mode-unfolded matrix back into a 3D tensor with `shape`.
+pub fn fold_view<T: Clone>(
+    axis: Axis3,
+    shape: [usize; 3],
+    matrix: ArrayView2<'_, T>,
+) -> Result<Array3<T>> {
+    let expected = match axis {
+        Axis3::Axis0 => [shape[0], shape[1] * shape[2]],
+        Axis3::Axis1 => [shape[1], shape[0] * shape[2]],
+        Axis3::Axis2 => [shape[2], shape[0] * shape[1]],
+    };
+    if matrix.shape() != expected {
+        return Err(Error::shape(expected, matrix.shape()));
+    }
+    Ok(Array3::from_fn(shape, |i, j, k| match axis {
+        Axis3::Axis0 => matrix[(i, j * shape[2] + k)].clone(),
+        Axis3::Axis1 => matrix[(j, i * shape[2] + k)].clone(),
+        Axis3::Axis2 => matrix[(k, i * shape[1] + j)].clone(),
+    }))
 }
 
 impl<T: Float> Array3<T> {

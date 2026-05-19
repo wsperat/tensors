@@ -1,12 +1,12 @@
 use tensors::{
-    Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
-    RowScaledOperator, ScratchBuffer, StandardizedOperator, Workspace, approx_reconstruction_error,
-    axpy, axpy_f32, axpy_f64, batch_randomized_svd, center_columns_inplace, centered_rows,
-    column_means, column_variances, dot, dot_f32, dot_f64, eigh_small, explained_variance_ratio,
-    gemm, gemm_with_workspace, matmul, norm_l2, norm_l2_f32, norm_l2_f64, pack_block, qr,
-    randomized_range_finder, randomized_svd_with_error, reorthogonalize, row_means, row_variances,
-    scale_columns_inplace, standardize_columns_inplace, standardize_rows_inplace, svd_small,
-    thin_qr, unpack_block,
+    Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, CsrMatrix,
+    LinearOperator, RowScaledOperator, ScratchBuffer, StandardizedOperator, Workspace,
+    approx_reconstruction_error, axpy, axpy_f32, axpy_f64, batch_randomized_svd,
+    center_columns_inplace, centered_rows, column_means, column_variances, dot, dot_f32, dot_f64,
+    eigh_small, explained_variance_ratio, fold_view, gemm, gemm_with_workspace, matmul, norm_l2,
+    norm_l2_f32, norm_l2_f64, pack_block, qr, randomized_range_finder, randomized_svd_with_error,
+    reorthogonalize, row_means, row_variances, scale_columns_inplace, standardize_columns_inplace,
+    standardize_rows_inplace, svd_small, thin_qr, unfold_view, unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -104,6 +104,46 @@ fn array3_visits_matrix_slices_in_axis_order() {
     assert_eq!(a[(1, 0, 3)], 900);
     assert_eq!(a[(1, 1, 3)], 901);
     assert_eq!(a[(1, 2, 3)], 902);
+}
+
+#[test]
+fn array3_unfolds_and_folds_each_mode() {
+    let a = Array3::from_fn([2, 3, 4], |i, j, k| 100 * i + 10 * j + k);
+
+    let mode0 = a.unfold(Axis3::Axis0);
+    assert_eq!(mode0.shape(), [2, 12]);
+    assert_eq!(mode0[(1, 11)], 123);
+    assert_eq!(
+        Array3::fold(Axis3::Axis0, [2, 3, 4], mode0.view())
+            .unwrap()
+            .as_slice(),
+        a.as_slice()
+    );
+
+    let mode1 = unfold_view(a.view(), Axis3::Axis1);
+    assert_eq!(mode1.shape(), [3, 8]);
+    assert_eq!(mode1[(2, 7)], 123);
+    assert_eq!(
+        fold_view(Axis3::Axis1, [2, 3, 4], mode1.view())
+            .unwrap()
+            .as_slice(),
+        a.as_slice()
+    );
+
+    let mode2 = a.unfold(Axis3::Axis2);
+    assert_eq!(mode2.shape(), [4, 6]);
+    assert_eq!(mode2[(3, 5)], 123);
+    assert_eq!(
+        Array3::fold(Axis3::Axis2, [2, 3, 4], mode2.view())
+            .unwrap()
+            .as_slice(),
+        a.as_slice()
+    );
+
+    assert!(matches!(
+        Array3::fold(Axis3::Axis1, [2, 3, 4], mode0.view()),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
 }
 
 #[test]
@@ -593,6 +633,46 @@ fn linear_operator_matvec_matches_dense_matrix() {
     let mut z = [0.0; 3];
     a.t_matvec(&[2.0, -1.0], &mut z).unwrap();
     assert_eq!(z, [-2.0, -1.0, 0.0]);
+}
+
+#[test]
+fn csr_matrix_matvec_and_linear_operator_work() {
+    let sparse = CsrMatrix::from_triplets(
+        [3, 4],
+        &[
+            (0, 0, 2.0),
+            (0, 3, -1.0),
+            (1, 1, 4.0),
+            (2, 0, 1.0),
+            (2, 2, 3.0),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(sparse.shape(), [3, 4]);
+    assert_eq!(sparse.nnz(), 5);
+    assert_eq!(sparse.row_offsets(), &[0, 2, 3, 5]);
+
+    let mut y = [0.0; 3];
+    sparse.matvec(&[1.0, 2.0, 3.0, 4.0], &mut y).unwrap();
+    assert_eq!(y, [-2.0, 8.0, 10.0]);
+
+    let mut z = [0.0; 4];
+    sparse.t_matvec(&[1.0, 2.0, 3.0], &mut z).unwrap();
+    assert_eq!(z, [5.0, 8.0, 9.0, -1.0]);
+
+    let op: &dyn LinearOperator<f64> = &sparse;
+    op.matvec(&[1.0, 0.0, 0.0, 1.0], &mut y).unwrap();
+    assert_eq!(y, [1.0, 0.0, 1.0]);
+
+    assert!(matches!(
+        CsrMatrix::from_csr([2, 2], vec![0, 2, 1], vec![0, 1], vec![1.0, 2.0]),
+        Err(tensors::Error::InvalidStride)
+    ));
+    assert!(matches!(
+        sparse.matvec(&[1.0, 2.0], &mut y),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
 }
 
 #[test]

@@ -24,8 +24,9 @@ pub use arrayn::{ArrayN, ArrayViewMutN, ArrayViewN};
 pub use error::{Error, Result};
 pub use linalg::{
     CenteredOperator, ColumnScaledOperator, LinearOperator, RandomizedSvdOptions,
-    RowScaledOperator, SvdResult, Transpose, axpy, dot, explained_variance_ratio, gemm, matmul,
-    norm_l2, randomized_range_finder, randomized_svd, thin_qr,
+    RowScaledOperator, SvdResult, Transpose, approx_reconstruction_error, axpy,
+    batch_randomized_svd, dot, explained_variance_ratio, gemm, matmul, norm_l2,
+    randomized_range_finder, randomized_svd, thin_qr,
 };
 pub use numeric::Float;
 pub use preprocessing::{

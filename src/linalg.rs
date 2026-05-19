@@ -1,10 +1,12 @@
 //! Pure Rust scalar linear algebra kernels and operators.
 
 use crate::array2::Array2;
+use crate::array3::Axis3;
 use crate::error::{Error, Result};
 use crate::numeric::Float;
 use crate::rand::SmallRng;
 use crate::view2::{ArrayView2, ArrayViewMut2};
+use crate::view3::ArrayView3;
 
 /// Compute a dot product.
 pub fn dot<T: Float>(x: &[T], y: &[T]) -> Result<T> {
@@ -589,6 +591,49 @@ pub fn randomized_svd<T: Float, A: LinearOperator<T>>(
         Array2::zeros([0, 0])
     };
     Ok(SvdResult { u, s, vt })
+}
+
+/// Run randomized SVD independently over each 2D slice of a 3D tensor.
+pub fn batch_randomized_svd<T: Float>(
+    a: ArrayView3<'_, T>,
+    axis: Axis3,
+    options: RandomizedSvdOptions,
+) -> Result<Vec<SvdResult<T>>> {
+    let axis_index = axis.index();
+    let mut results = Vec::with_capacity(a.shape()[axis_index]);
+    for index in 0..a.shape()[axis_index] {
+        let matrix = a.matrix_at(axis_index, index)?;
+        results.push(randomized_svd(&matrix, options.clone())?);
+    }
+    Ok(results)
+}
+
+/// Frobenius norm of `A - U diag(S) Vt`.
+pub fn approx_reconstruction_error<T: Float>(
+    a: ArrayView2<'_, T>,
+    u: ArrayView2<'_, T>,
+    s: &[T],
+    vt: ArrayView2<'_, T>,
+) -> Result<T> {
+    if u.rows() != a.rows() || u.cols() != s.len() {
+        return Err(Error::shape(vec![a.rows(), s.len()], u.shape()));
+    }
+    if vt.rows() != s.len() || vt.cols() != a.cols() {
+        return Err(Error::shape(vec![s.len(), a.cols()], vt.shape()));
+    }
+
+    let mut residual = T::zero();
+    for i in 0..a.rows() {
+        for j in 0..a.cols() {
+            let mut approx = T::zero();
+            for r in 0..s.len() {
+                approx += u[(i, r)] * s[r] * vt[(r, j)];
+            }
+            let diff = a[(i, j)] - approx;
+            residual += diff * diff;
+        }
+    }
+    Ok(residual.sqrt())
 }
 
 /// Fraction of squared singular value energy explained by each value.

@@ -20,7 +20,7 @@ pub enum Axis3 {
 }
 
 impl Axis3 {
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         match self {
             Self::Axis0 => 0,
             Self::Axis1 => 1,

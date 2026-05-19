@@ -1,8 +1,9 @@
 use tensors::{
     Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
-    RowScaledOperator, ScratchBuffer, Workspace, axpy, center_columns_inplace, column_means,
-    column_variances, dot, explained_variance_ratio, matmul, norm_l2, randomized_range_finder,
-    scale_columns_inplace, standardize_columns_inplace, thin_qr,
+    RowScaledOperator, ScratchBuffer, Workspace, approx_reconstruction_error, axpy,
+    batch_randomized_svd, center_columns_inplace, column_means, column_variances, dot,
+    explained_variance_ratio, matmul, norm_l2, randomized_range_finder, scale_columns_inplace,
+    standardize_columns_inplace, thin_qr,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -362,4 +363,36 @@ fn randomized_svd_reconstructs_rank_one_matrix() {
     assert_close(reconstructed[(1, 0)], 4.0);
     assert_close(reconstructed[(0, 1)], 0.0);
     assert_close(reconstructed[(1, 1)], 0.0);
+
+    let error = approx_reconstruction_error(a.view(), result.u.view(), &result.s, result.vt.view())
+        .unwrap();
+    assert_close(error, 0.0);
+}
+
+#[test]
+fn batch_randomized_svd_runs_over_tensor_slices() {
+    let a = Array3::from_vec(
+        [2, 3, 2],
+        vec![3.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 5.0, 0.0, 12.0, 0.0, 0.0],
+    )
+    .unwrap();
+
+    let results = batch_randomized_svd(
+        a.view(),
+        Axis3::Axis0,
+        tensors::RandomizedSvdOptions {
+            rank: 1,
+            oversampling: 1,
+            power_iterations: 1,
+            seed: Some(11),
+            tolerance: None,
+            compute_u: true,
+            compute_vt: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(results.len(), 2);
+    assert_close(results[0].s[0], 5.0);
+    assert_close(results[1].s[0], 13.0);
 }

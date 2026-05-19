@@ -43,8 +43,10 @@ Run the core checks with:
 
 ```sh
 cargo test
+cargo fmt --check
 cargo clippy -- -D unsafe-code
 cargo test --doc
+cargo package --list
 ```
 
 The crate is implemented without `unsafe` code. CI enforces this with the

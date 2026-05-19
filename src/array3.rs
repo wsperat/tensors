@@ -62,6 +62,25 @@ impl<T> Array3<T> {
         Self { data, shape }
     }
 
+    /// Fallibly build an array from a function over `(i, j, k)`.
+    pub fn try_from_fn(
+        shape: [usize; 3],
+        mut f: impl FnMut(usize, usize, usize) -> T,
+    ) -> Result<Self> {
+        let len = checked_len(shape)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| Error::AllocationFailed)?;
+        for i in 0..shape[0] {
+            for j in 0..shape[1] {
+                for k in 0..shape[2] {
+                    data.push(f(i, j, k));
+                }
+            }
+        }
+        Ok(Self { data, shape })
+    }
+
     /// Shape as `[dim0, dim1, dim2]`.
     pub fn shape(&self) -> [usize; 3] {
         self.shape
@@ -200,6 +219,16 @@ impl<T: Clone> Array3<T> {
         }
     }
 
+    /// Fallibly fill a new array with `value`.
+    pub fn try_filled(shape: [usize; 3], value: T) -> Result<Self> {
+        let len = checked_len(shape)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| Error::AllocationFailed)?;
+        data.resize(len, value);
+        Ok(Self { data, shape })
+    }
+
     /// Clone into compact row-major storage.
     pub fn clone_contiguous(view: ArrayView3<'_, T>) -> Self {
         Self::from_fn(view.shape(), |i, j, k| view[(i, j, k)].clone())
@@ -212,9 +241,19 @@ impl<T: Float> Array3<T> {
         Self::filled(shape, T::zero())
     }
 
+    /// Fallibly allocate an array filled with zeros.
+    pub fn try_zeros(shape: [usize; 3]) -> Result<Self> {
+        Self::try_filled(shape, T::zero())
+    }
+
     /// Array filled with ones.
     pub fn ones(shape: [usize; 3]) -> Self {
         Self::filled(shape, T::one())
+    }
+
+    /// Fallibly allocate an array filled with ones.
+    pub fn try_ones(shape: [usize; 3]) -> Result<Self> {
+        Self::try_filled(shape, T::one())
     }
 
     /// Allocate another array with the same shape, filled with zeros.
@@ -366,6 +405,13 @@ impl<T> Index<(usize, usize, usize)> for Array3<T> {
         self.get(index.0, index.1, index.2)
             .expect("array index out of bounds")
     }
+}
+
+fn checked_len(shape: [usize; 3]) -> Result<usize> {
+    shape
+        .iter()
+        .try_fold(1usize, |acc, &dim| acc.checked_mul(dim))
+        .ok_or(Error::DimensionTooLarge)
 }
 
 impl<T> IndexMut<(usize, usize, usize)> for Array3<T> {

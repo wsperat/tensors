@@ -194,6 +194,28 @@ fn arrayn_views_and_mutation_work() {
 }
 
 #[test]
+fn fallible_constructors_report_dimension_overflow() {
+    assert!(matches!(
+        Array2::<f64>::try_zeros([usize::MAX, 2]),
+        Err(tensors::Error::DimensionTooLarge)
+    ));
+    assert!(matches!(
+        Array3::<f64>::try_ones([usize::MAX, 2, 1]),
+        Err(tensors::Error::DimensionTooLarge)
+    ));
+    assert!(matches!(
+        ArrayN::<f64>::try_filled(vec![usize::MAX, 2], 0.0),
+        Err(tensors::Error::DimensionTooLarge)
+    ));
+
+    let a = Array2::try_from_fn([2, 3], |i, j| i * 10 + j).unwrap();
+    assert_eq!(a.as_slice(), &[0, 1, 2, 10, 11, 12]);
+
+    let b = Array3::try_from_fn([1, 2, 2], |i, j, k| i + j + k).unwrap();
+    assert_eq!(b.as_slice(), &[0, 1, 1, 2]);
+}
+
+#[test]
 fn level1_kernels_match_expected_values() {
     let x = [1.0, 2.0, 3.0];
     let mut y = [4.0, 5.0, 6.0];

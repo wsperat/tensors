@@ -165,6 +165,21 @@ impl<T: Clone> ArrayN<T> {
             strides,
         }
     }
+
+    /// Fallibly fill a new array with `value`.
+    pub fn try_filled(shape: Vec<usize>, value: T) -> Result<Self> {
+        let len = checked_len(&shape)?;
+        let strides = row_major_strides(&shape);
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| Error::AllocationFailed)?;
+        data.resize(len, value);
+        Ok(Self {
+            data,
+            shape,
+            strides,
+        })
+    }
 }
 
 impl<T: Float> ArrayN<T> {
@@ -173,9 +188,19 @@ impl<T: Float> ArrayN<T> {
         Self::filled(shape, T::zero())
     }
 
+    /// Fallibly allocate an array filled with zeros.
+    pub fn try_zeros(shape: Vec<usize>) -> Result<Self> {
+        Self::try_filled(shape, T::zero())
+    }
+
     /// Array filled with ones.
     pub fn ones(shape: Vec<usize>) -> Self {
         Self::filled(shape, T::one())
+    }
+
+    /// Fallibly allocate an array filled with ones.
+    pub fn try_ones(shape: Vec<usize>) -> Result<Self> {
+        Self::try_filled(shape, T::one())
     }
 }
 

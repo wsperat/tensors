@@ -47,6 +47,24 @@ impl<T> Array2<T> {
         }
     }
 
+    /// Fallibly build an array from a function over `(row, col)`.
+    pub fn try_from_fn(shape: [usize; 2], mut f: impl FnMut(usize, usize) -> T) -> Result<Self> {
+        let len = checked_len(shape)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| Error::AllocationFailed)?;
+        for i in 0..shape[0] {
+            for j in 0..shape[1] {
+                data.push(f(i, j));
+            }
+        }
+        Ok(Self {
+            data,
+            rows: shape[0],
+            cols: shape[1],
+        })
+    }
+
     /// Shape as `[rows, cols]`.
     #[inline]
     pub fn shape(&self) -> [usize; 2] {
@@ -270,6 +288,20 @@ impl<T: Clone> Array2<T> {
         }
     }
 
+    /// Fallibly fill a new array with `value`.
+    pub fn try_filled(shape: [usize; 2], value: T) -> Result<Self> {
+        let len = checked_len(shape)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| Error::AllocationFailed)?;
+        data.resize(len, value);
+        Ok(Self {
+            data,
+            rows: shape[0],
+            cols: shape[1],
+        })
+    }
+
     /// Clone into compact row-major storage.
     pub fn clone_contiguous(view: ArrayView2<'_, T>) -> Self {
         Self::from_fn(view.shape(), |i, j| view[(i, j)].clone())
@@ -305,9 +337,19 @@ impl<T: Float> Array2<T> {
         Self::filled(shape, T::zero())
     }
 
+    /// Fallibly allocate an array filled with zeros.
+    pub fn try_zeros(shape: [usize; 2]) -> Result<Self> {
+        Self::try_filled(shape, T::zero())
+    }
+
     /// Array filled with ones.
     pub fn ones(shape: [usize; 2]) -> Self {
         Self::filled(shape, T::one())
+    }
+
+    /// Fallibly allocate an array filled with ones.
+    pub fn try_ones(shape: [usize; 2]) -> Result<Self> {
+        Self::try_filled(shape, T::one())
     }
 
     /// Allocate another array with the same shape, filled with zeros.
@@ -476,6 +518,12 @@ impl<T: Float> Array2<T> {
         }
         Ok(sum)
     }
+}
+
+fn checked_len(shape: [usize; 2]) -> Result<usize> {
+    shape[0]
+        .checked_mul(shape[1])
+        .ok_or(Error::DimensionTooLarge)
 }
 
 impl<T> Index<(usize, usize)> for Array2<T> {

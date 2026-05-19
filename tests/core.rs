@@ -17,12 +17,37 @@ fn array2_views_are_row_major_and_strided() {
     assert_eq!(a.shape(), [2, 3]);
     assert_eq!(a.strides(), [3, 1]);
     assert_eq!(a.as_slice(), &[1, 2, 3, 4, 5, 6]);
+    assert_eq!(a.row(1).unwrap().as_slice(), Some(&[4, 5, 6][..]));
     assert_eq!(a.col(1).unwrap().shape(), [2, 1]);
     assert_eq!(a.col(1).unwrap()[(1, 0)], 5);
 
     let t = a.transpose_view();
     assert_eq!(t.shape(), [3, 2]);
     assert_eq!(t[(2, 1)], 6);
+}
+
+#[test]
+fn mutable_array2_slices_update_backing_storage() {
+    let mut a = Array2::from_vec([3, 4], (0..12).collect::<Vec<i32>>()).unwrap();
+
+    {
+        let mut row = a.row_mut(1).unwrap();
+        assert_eq!(row.as_mut_slice(), Some(&mut [4, 5, 6, 7][..]));
+        row[(0, 2)] = 99;
+    }
+    assert_eq!(a[(1, 2)], 99);
+
+    {
+        let mut col = a.col_mut(3).unwrap();
+        col[(2, 0)] = 55;
+    }
+    assert_eq!(a[(2, 3)], 55);
+
+    {
+        let mut rows = a.rows_range_mut(0, 2).unwrap();
+        rows[(1, 0)] = -4;
+    }
+    assert_eq!(a[(1, 0)], -4);
 }
 
 #[test]
@@ -52,6 +77,55 @@ fn level1_kernels_match_expected_values() {
     assert_eq!(y, [6.0, 9.0, 12.0]);
     assert_close(norm_l2(&[3.0, 4.0]), 5.0);
     assert_eq!(explained_variance_ratio(&[3.0, 4.0]), vec![0.36, 0.64]);
+}
+
+#[test]
+fn array2_elementwise_operations_and_reductions_work() {
+    let mut a = Array2::from_vec([2, 2], vec![1.0, -2.0, 3.0, -4.0]).unwrap();
+    let b = Array2::from_vec([2, 2], vec![2.0, 4.0, 6.0, 8.0]).unwrap();
+
+    a.add_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[3.0, 2.0, 9.0, 4.0]);
+
+    a.sub_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[1.0, -2.0, 3.0, -4.0]);
+
+    a.axpy(0.5, b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[2.0, 0.0, 6.0, 0.0]);
+
+    a.mul_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[4.0, 0.0, 36.0, 0.0]);
+
+    a.div_assign_view(b.view()).unwrap();
+    assert_eq!(a.as_slice(), &[2.0, 0.0, 6.0, 0.0]);
+
+    a.zip_map_inplace(b.view(), |left, right| left - right)
+        .unwrap();
+    assert_eq!(a.as_slice(), &[0.0, -4.0, 0.0, -8.0]);
+    assert_close(a.sum(), -12.0);
+    assert_close(a.mean(), -3.0);
+    assert_close(a.max_abs(), 8.0);
+    assert_close(a.norm_frobenius(), (80.0_f64).sqrt());
+    assert_close(a.dot(b.view()).unwrap(), -80.0);
+}
+
+#[test]
+fn deterministic_random_fills_are_repeatable() {
+    let mut a = Array2::<f64>::zeros([4, 3]);
+    let mut b = Array2::<f64>::zeros([4, 3]);
+    let mut c = Array2::<f64>::zeros([4, 3]);
+
+    a.fill_uniform(123);
+    b.fill_uniform(123);
+    c.fill_randn(123);
+
+    assert_eq!(a.as_slice(), b.as_slice());
+    assert!(
+        a.as_slice()
+            .iter()
+            .all(|&value| (0.0..1.0).contains(&value))
+    );
+    assert_ne!(a.as_slice(), c.as_slice());
 }
 
 #[test]

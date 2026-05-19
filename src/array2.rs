@@ -4,6 +4,7 @@ use core::ops::{Index, IndexMut};
 
 use crate::error::{Error, Result};
 use crate::numeric::Float;
+use crate::rand::SmallRng;
 use crate::view2::{ArrayView2, ArrayViewMut2};
 
 /// Owned 2D row-major array.
@@ -142,9 +143,35 @@ impl<T> Array2<T> {
         self.view().row(row)
     }
 
+    /// Mutable row as a one-row matrix view.
+    pub fn row_mut(&mut self, row: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if row >= self.rows {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2::from_raw_parts(
+            &mut self.data,
+            [1, self.cols],
+            [self.cols as isize, 1],
+            (row * self.cols) as isize,
+        ))
+    }
+
     /// Column as an `rows x 1` matrix view.
     pub fn col(&self, col: usize) -> Result<ArrayView2<'_, T>> {
         self.view().col(col)
+    }
+
+    /// Mutable column as an `rows x 1` matrix view.
+    pub fn col_mut(&mut self, col: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if col >= self.cols {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2::from_raw_parts(
+            &mut self.data,
+            [self.rows, 1],
+            [self.cols as isize, 1],
+            col as isize,
+        ))
     }
 
     /// Half-open row slice.
@@ -152,9 +179,35 @@ impl<T> Array2<T> {
         self.view().rows_range(start, end)
     }
 
+    /// Mutable half-open row slice.
+    pub fn rows_range_mut(&mut self, start: usize, end: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if start > end || end > self.rows {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2::from_raw_parts(
+            &mut self.data,
+            [end - start, self.cols],
+            [self.cols as isize, 1],
+            (start * self.cols) as isize,
+        ))
+    }
+
     /// Half-open column slice.
     pub fn cols_range(&self, start: usize, end: usize) -> Result<ArrayView2<'_, T>> {
         self.view().cols_range(start, end)
+    }
+
+    /// Mutable half-open column slice.
+    pub fn cols_range_mut(&mut self, start: usize, end: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if start > end || end > self.cols {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2::from_raw_parts(
+            &mut self.data,
+            [self.rows, end - start],
+            [self.cols as isize, 1],
+            start as isize,
+        ))
     }
 
     /// Reshape without changing storage order.
@@ -223,6 +276,19 @@ impl<T: Float> Array2<T> {
         Ok(())
     }
 
+    /// In-place subtraction.
+    pub fn sub_assign_view(&mut self, other: ArrayView2<'_, T>) -> Result<()> {
+        if self.shape() != other.shape() {
+            return Err(Error::shape(self.shape(), other.shape()));
+        }
+        for i in 0..self.rows {
+            for j in 0..self.cols {
+                self[(i, j)] -= other[(i, j)];
+            }
+        }
+        Ok(())
+    }
+
     /// Hadamard product in place.
     pub fn mul_assign_view(&mut self, other: ArrayView2<'_, T>) -> Result<()> {
         if self.shape() != other.shape() {
@@ -236,10 +302,69 @@ impl<T: Float> Array2<T> {
         Ok(())
     }
 
+    /// In-place elementwise division.
+    pub fn div_assign_view(&mut self, other: ArrayView2<'_, T>) -> Result<()> {
+        if self.shape() != other.shape() {
+            return Err(Error::shape(self.shape(), other.shape()));
+        }
+        for i in 0..self.rows {
+            for j in 0..self.cols {
+                self[(i, j)] /= other[(i, j)];
+            }
+        }
+        Ok(())
+    }
+
+    /// Compute `self += alpha * x`.
+    pub fn axpy(&mut self, alpha: T, x: ArrayView2<'_, T>) -> Result<()> {
+        if self.shape() != x.shape() {
+            return Err(Error::shape(self.shape(), x.shape()));
+        }
+        for i in 0..self.rows {
+            for j in 0..self.cols {
+                self[(i, j)] += alpha * x[(i, j)];
+            }
+        }
+        Ok(())
+    }
+
     /// Map values in place.
     pub fn map_inplace(&mut self, mut f: impl FnMut(T) -> T) {
         for value in &mut self.data {
             *value = f(*value);
+        }
+    }
+
+    /// Zip-map another view into this array in place.
+    pub fn zip_map_inplace(
+        &mut self,
+        other: ArrayView2<'_, T>,
+        mut f: impl FnMut(T, T) -> T,
+    ) -> Result<()> {
+        if self.shape() != other.shape() {
+            return Err(Error::shape(self.shape(), other.shape()));
+        }
+        for i in 0..self.rows {
+            for j in 0..self.cols {
+                self[(i, j)] = f(self[(i, j)], other[(i, j)]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Fill with deterministic uniform random values in `[0, 1)`.
+    pub fn fill_uniform(&mut self, seed: u64) {
+        let mut rng = SmallRng::new(seed);
+        for value in &mut self.data {
+            *value = rng.uniform();
+        }
+    }
+
+    /// Fill with deterministic standard-normal random values.
+    pub fn fill_randn(&mut self, seed: u64) {
+        let mut rng = SmallRng::new(seed);
+        for value in &mut self.data {
+            *value = rng.normal();
         }
     }
 
@@ -255,6 +380,42 @@ impl<T: Float> Array2<T> {
         } else {
             self.sum() / T::from_f64(self.len() as f64)
         }
+    }
+
+    /// Frobenius norm.
+    pub fn norm_frobenius(&self) -> T {
+        self.data
+            .iter()
+            .copied()
+            .map(|value| value * value)
+            .sum::<T>()
+            .sqrt()
+    }
+
+    /// Maximum absolute element, or zero for an empty array.
+    pub fn max_abs(&self) -> T {
+        self.data
+            .iter()
+            .copied()
+            .map(T::abs)
+            .fold(
+                T::zero(),
+                |best, value| if value > best { value } else { best },
+            )
+    }
+
+    /// Dot product of two arrays treated as flattened row-major buffers.
+    pub fn dot(&self, other: ArrayView2<'_, T>) -> Result<T> {
+        if self.shape() != other.shape() {
+            return Err(Error::shape(self.shape(), other.shape()));
+        }
+        let mut sum = T::zero();
+        for i in 0..self.rows {
+            for j in 0..self.cols {
+                sum += self[(i, j)] * other[(i, j)];
+            }
+        }
+        Ok(sum)
     }
 }
 

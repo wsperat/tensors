@@ -95,16 +95,17 @@ impl<'a, T> ArrayView2<'a, T> {
     /// Whether the view is compact row-major contiguous.
     #[inline]
     pub fn is_contiguous(&self) -> bool {
-        self.shape[0] == 0
-            || self.shape[1] == 0
-            || (self.offset == 0
-                && self.strides == [self.shape[1] as isize, 1]
-                && self.len() == self.data.len())
+        is_compact_row_major(self.shape, self.strides)
     }
 
     /// Borrow the backing slice if this view covers it contiguously.
     pub fn as_slice(&self) -> Option<&'a [T]> {
-        self.is_contiguous().then_some(self.data)
+        if !self.is_contiguous() {
+            return None;
+        }
+        let start = self.offset as usize;
+        let end = start + self.len();
+        Some(&self.data[start..end])
     }
 
     /// Get a copied reference at `(row, col)`.
@@ -259,11 +260,7 @@ impl<'a, T> ArrayViewMut2<'a, T> {
     /// Whether the view is compact row-major contiguous.
     #[inline]
     pub fn is_contiguous(&self) -> bool {
-        self.shape[0] == 0
-            || self.shape[1] == 0
-            || (self.offset == 0
-                && self.strides == [self.shape[1] as isize, 1]
-                && self.len() == self.len)
+        is_compact_row_major(self.shape, self.strides)
     }
 
     /// Immutable view over the same region.
@@ -283,9 +280,11 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         if !self.is_contiguous() {
             return None;
         }
-        // SAFETY: `ptr` and `len` originate from a valid mutable slice and
-        // `&mut self` guarantees uniqueness for the returned borrow.
-        Some(unsafe { core::slice::from_raw_parts_mut(self.ptr, self.len) })
+        let start = self.offset as usize;
+        // SAFETY: `ptr` and `len` originate from a valid mutable slice,
+        // validated metadata keeps the compact span in range, and `&mut self`
+        // guarantees uniqueness for the returned borrow.
+        Some(unsafe { core::slice::from_raw_parts_mut(self.ptr.add(start), self.len()) })
     }
 
     /// Get an immutable element reference.
@@ -320,10 +319,77 @@ impl<'a, T> ArrayViewMut2<'a, T> {
         }
     }
 
+    /// Return a mutable row view as a one-row matrix.
+    pub fn row_mut(&mut self, row: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if row >= self.rows() {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2 {
+            ptr: self.ptr,
+            len: self.len,
+            shape: [1, self.cols()],
+            strides: self.strides,
+            offset: self.offset + row as isize * self.strides[0],
+            marker: PhantomData,
+        })
+    }
+
+    /// Return a mutable column view as an `rows x 1` matrix.
+    pub fn col_mut(&mut self, col: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if col >= self.cols() {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2 {
+            ptr: self.ptr,
+            len: self.len,
+            shape: [self.rows(), 1],
+            strides: self.strides,
+            offset: self.offset + col as isize * self.strides[1],
+            marker: PhantomData,
+        })
+    }
+
+    /// Slice a mutable half-open row range.
+    pub fn rows_range_mut(&mut self, start: usize, end: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if start > end || end > self.rows() {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2 {
+            ptr: self.ptr,
+            len: self.len,
+            shape: [end - start, self.cols()],
+            strides: self.strides,
+            offset: self.offset + start as isize * self.strides[0],
+            marker: PhantomData,
+        })
+    }
+
+    /// Slice a mutable half-open column range.
+    pub fn cols_range_mut(&mut self, start: usize, end: usize) -> Result<ArrayViewMut2<'_, T>> {
+        if start > end || end > self.cols() {
+            return Err(Error::IndexOutOfBounds);
+        }
+        Ok(ArrayViewMut2 {
+            ptr: self.ptr,
+            len: self.len,
+            shape: [self.rows(), end - start],
+            strides: self.strides,
+            offset: self.offset + start as isize * self.strides[1],
+            marker: PhantomData,
+        })
+    }
+
     #[inline]
     pub(crate) fn linear_index(&self, row: usize, col: usize) -> usize {
         (self.offset + row as isize * self.strides[0] + col as isize * self.strides[1]) as usize
     }
+}
+
+#[inline]
+pub(crate) fn is_compact_row_major(shape: [usize; 2], strides: [isize; 2]) -> bool {
+    shape[0] == 0
+        || shape[1] == 0
+        || (strides[1] == 1 && (shape[0] <= 1 || strides[0] == shape[1] as isize))
 }
 
 impl<T> Index<(usize, usize)> for ArrayView2<'_, T> {

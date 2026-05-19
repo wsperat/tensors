@@ -71,6 +71,24 @@ impl<T> Array2<T> {
         [self.cols as isize, 1]
     }
 
+    /// Distance in elements between consecutive rows.
+    #[inline]
+    pub fn row_stride(&self) -> isize {
+        self.cols as isize
+    }
+
+    /// Distance in elements between consecutive columns.
+    #[inline]
+    pub fn col_stride(&self) -> isize {
+        1
+    }
+
+    /// Leading dimension for row-major storage.
+    #[inline]
+    pub fn leading_dimension(&self) -> isize {
+        self.cols as isize
+    }
+
     /// Number of elements.
     #[inline]
     pub fn len(&self) -> usize {
@@ -237,6 +255,29 @@ impl<T: Clone> Array2<T> {
     /// Clone into compact row-major storage.
     pub fn clone_contiguous(view: ArrayView2<'_, T>) -> Self {
         Self::from_fn(view.shape(), |i, j| view[(i, j)].clone())
+    }
+
+    /// Copy this array into compact row-major storage.
+    pub fn to_row_major(&self) -> Self {
+        self.clone()
+    }
+
+    /// Copy this array into a column-major vector.
+    pub fn to_col_major_vec(&self) -> Vec<T> {
+        self.view().to_col_major_vec()
+    }
+
+    /// Copy values from another view with the same shape.
+    pub fn copy_from_view(&mut self, other: ArrayView2<'_, T>) -> Result<()> {
+        if self.shape() != other.shape() {
+            return Err(Error::shape(self.shape(), other.shape()));
+        }
+        for i in 0..self.rows {
+            for j in 0..self.cols {
+                self[(i, j)] = other[(i, j)].clone();
+            }
+        }
+        Ok(())
     }
 }
 

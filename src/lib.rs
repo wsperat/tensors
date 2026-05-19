@@ -12,19 +12,26 @@ mod arrayn;
 mod error;
 mod linalg;
 mod numeric;
+mod preprocessing;
 mod rand;
 mod view2;
 mod view3;
+mod workspace;
 
 pub use array2::Array2;
 pub use array3::{Array3, Axis3};
 pub use arrayn::{ArrayN, ArrayViewMutN, ArrayViewN};
 pub use error::{Error, Result};
 pub use linalg::{
-    CenteredOperator, LinearOperator, RandomizedSvdOptions, SvdResult, Transpose, axpy, dot,
-    explained_variance_ratio, gemm, matmul, norm_l2, randomized_range_finder, randomized_svd,
-    thin_qr,
+    CenteredOperator, ColumnScaledOperator, LinearOperator, RandomizedSvdOptions,
+    RowScaledOperator, SvdResult, Transpose, axpy, dot, explained_variance_ratio, gemm, matmul,
+    norm_l2, randomized_range_finder, randomized_svd, thin_qr,
 };
 pub use numeric::Float;
+pub use preprocessing::{
+    center_columns_inplace, center_rows_inplace, centered_columns, column_means, column_variances,
+    row_means, scale_columns_inplace, scale_rows_inplace, standardize_columns_inplace,
+};
 pub use view2::{ArrayView2, ArrayViewMut2};
 pub use view3::{ArrayView3, ArrayViewMut3};
+pub use workspace::{ScratchBuffer, Workspace};

@@ -1,6 +1,8 @@
 use tensors::{
-    Array2, Array3, ArrayN, Axis3, LinearOperator, axpy, dot, explained_variance_ratio, matmul,
-    norm_l2, randomized_range_finder, thin_qr,
+    Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
+    RowScaledOperator, ScratchBuffer, Workspace, axpy, center_columns_inplace, column_means,
+    column_variances, dot, explained_variance_ratio, matmul, norm_l2, randomized_range_finder,
+    scale_columns_inplace, standardize_columns_inplace, thin_qr,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -24,6 +26,10 @@ fn array2_views_are_row_major_and_strided() {
     let t = a.transpose_view();
     assert_eq!(t.shape(), [3, 2]);
     assert_eq!(t[(2, 1)], 6);
+    assert_eq!(t.row_stride(), 1);
+    assert_eq!(t.col_stride(), 3);
+    assert_eq!(a.to_col_major_vec(), vec![1, 4, 2, 5, 3, 6]);
+    assert_eq!(t.to_row_major().as_slice(), &[1, 4, 2, 5, 3, 6]);
 }
 
 #[test]
@@ -188,6 +194,44 @@ fn array2_elementwise_operations_and_reductions_work() {
 }
 
 #[test]
+fn array2_copy_from_view_handles_strided_sources() {
+    let source = Array2::from_vec([3, 4], (0..12).collect::<Vec<i32>>()).unwrap();
+    let mut target = Array2::filled([3, 2], 0);
+
+    target
+        .copy_from_view(source.cols_range(1, 3).unwrap())
+        .unwrap();
+
+    assert_eq!(target.as_slice(), &[1, 2, 5, 6, 9, 10]);
+}
+
+#[test]
+fn preprocessing_helpers_center_scale_and_standardize() {
+    let a = Array2::from_vec([3, 2], vec![1.0, 2.0, 3.0, 6.0, 5.0, 10.0]).unwrap();
+    let means = column_means(a.view());
+    assert_eq!(means, vec![3.0, 6.0]);
+
+    let variances = column_variances(a.view(), &means).unwrap();
+    assert_close(variances[0], 8.0 / 3.0);
+    assert_close(variances[1], 32.0 / 3.0);
+
+    let mut centered = a.clone();
+    center_columns_inplace(centered.view_mut(), &means).unwrap();
+    assert_eq!(centered.as_slice(), &[-2.0, -4.0, 0.0, 0.0, 2.0, 4.0]);
+
+    scale_columns_inplace(centered.view_mut(), &[0.5, 0.25]).unwrap();
+    assert_eq!(centered.as_slice(), &[-1.0, -1.0, 0.0, 0.0, 1.0, 1.0]);
+
+    let mut standardized = a.clone();
+    let (standard_means, standard_scales) =
+        standardize_columns_inplace(standardized.view_mut()).unwrap();
+    assert_eq!(standard_means, means);
+    assert_close(standard_scales[0], (8.0_f64 / 3.0).sqrt());
+    assert_close(column_means(standardized.view())[0], 0.0);
+    assert_close(column_means(standardized.view())[1], 0.0);
+}
+
+#[test]
 fn deterministic_random_fills_are_repeatable() {
     let mut a = Array2::<f64>::zeros([4, 3]);
     let mut b = Array2::<f64>::zeros([4, 3]);
@@ -234,6 +278,40 @@ fn linear_operator_matvec_matches_dense_matrix() {
     let mut z = [0.0; 3];
     a.t_matvec(&[2.0, -1.0], &mut z).unwrap();
     assert_eq!(z, [-2.0, -1.0, 0.0]);
+}
+
+#[test]
+fn lazy_preprocessing_operators_match_materialized_results() {
+    let a = Array2::from_vec([2, 3], vec![1.0, 2.0, 4.0, 3.0, 6.0, 8.0]).unwrap();
+    let centered = CenteredOperator::new(a.clone(), vec![2.0, 4.0, 6.0]);
+    let mut y = [0.0; 2];
+    centered.matvec(&[1.0, 0.0, 0.0], &mut y).unwrap();
+    assert_eq!(y, [-1.0, 1.0]);
+
+    let col_scaled = ColumnScaledOperator::new(a.clone(), vec![2.0, 0.5, 1.0]);
+    col_scaled.matvec(&[1.0, 2.0, -1.0], &mut y).unwrap();
+    assert_eq!(y, [0.0, 4.0]);
+
+    let row_scaled = RowScaledOperator::new(a, vec![2.0, 0.5]);
+    row_scaled.matvec(&[1.0, 0.0, -1.0], &mut y).unwrap();
+    assert_eq!(y, [-6.0, -2.5]);
+}
+
+#[test]
+fn workspace_reuses_scratch_buffer_capacity() {
+    let mut scratch = ScratchBuffer::<f64>::new();
+    scratch.zeros(8);
+    let capacity = scratch.capacity();
+    scratch.clear();
+    scratch.zeros(4);
+    assert_eq!(scratch.len(), 4);
+    assert_eq!(scratch.capacity(), capacity);
+
+    let mut workspace = Workspace::<f64>::new();
+    workspace.buffer(2).zeros(3);
+    assert_eq!(workspace.buffers(), 3);
+    workspace.clear();
+    assert_eq!(workspace.buffer(2).len(), 0);
 }
 
 #[test]

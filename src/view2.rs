@@ -2,6 +2,7 @@
 
 use core::ops::{Index, IndexMut};
 
+use crate::array2::Array2;
 use crate::error::{Error, Result};
 
 /// Immutable 2D array view.
@@ -75,6 +76,24 @@ impl<'a, T> ArrayView2<'a, T> {
     #[inline]
     pub fn strides(&self) -> [isize; 2] {
         self.strides
+    }
+
+    /// Distance in elements between consecutive rows.
+    #[inline]
+    pub fn row_stride(&self) -> isize {
+        self.strides[0]
+    }
+
+    /// Distance in elements between consecutive columns.
+    #[inline]
+    pub fn col_stride(&self) -> isize {
+        self.strides[1]
+    }
+
+    /// Leading dimension for the current row-major-style view.
+    #[inline]
+    pub fn leading_dimension(&self) -> isize {
+        self.strides[0]
     }
 
     /// Number of elements in the logical view.
@@ -183,6 +202,24 @@ impl<'a, T> ArrayView2<'a, T> {
     }
 }
 
+impl<T: Clone> ArrayView2<'_, T> {
+    /// Copy this view into compact row-major storage.
+    pub fn to_row_major(&self) -> Array2<T> {
+        Array2::from_fn(self.shape, |i, j| self[(i, j)].clone())
+    }
+
+    /// Copy this view into a column-major vector.
+    pub fn to_col_major_vec(&self) -> Vec<T> {
+        let mut data = Vec::with_capacity(self.len());
+        for j in 0..self.cols() {
+            for i in 0..self.rows() {
+                data.push(self[(i, j)].clone());
+            }
+        }
+        data
+    }
+}
+
 impl<'a, T> ArrayViewMut2<'a, T> {
     /// Create a checked mutable view.
     pub fn new(
@@ -236,6 +273,24 @@ impl<'a, T> ArrayViewMut2<'a, T> {
     #[inline]
     pub fn strides(&self) -> [isize; 2] {
         self.strides
+    }
+
+    /// Distance in elements between consecutive rows.
+    #[inline]
+    pub fn row_stride(&self) -> isize {
+        self.strides[0]
+    }
+
+    /// Distance in elements between consecutive columns.
+    #[inline]
+    pub fn col_stride(&self) -> isize {
+        self.strides[1]
+    }
+
+    /// Leading dimension for the current row-major-style view.
+    #[inline]
+    pub fn leading_dimension(&self) -> isize {
+        self.strides[0]
     }
 
     /// Number of elements in the logical view.
@@ -372,6 +427,31 @@ impl<'a, T> ArrayViewMut2<'a, T> {
     #[inline]
     pub(crate) fn linear_index(&self, row: usize, col: usize) -> usize {
         (self.offset + row as isize * self.strides[0] + col as isize * self.strides[1]) as usize
+    }
+}
+
+impl<T: Clone> ArrayViewMut2<'_, T> {
+    /// Copy this view into compact row-major storage.
+    pub fn to_row_major(&self) -> Array2<T> {
+        self.as_view().to_row_major()
+    }
+
+    /// Copy this view into a column-major vector.
+    pub fn to_col_major_vec(&self) -> Vec<T> {
+        self.as_view().to_col_major_vec()
+    }
+
+    /// Copy values from another view with the same shape.
+    pub fn copy_from_view(&mut self, other: ArrayView2<'_, T>) -> Result<()> {
+        if self.shape() != other.shape() {
+            return Err(Error::shape(self.shape(), other.shape()));
+        }
+        for i in 0..self.rows() {
+            for j in 0..self.cols() {
+                self[(i, j)] = other[(i, j)].clone();
+            }
+        }
+        Ok(())
     }
 }
 

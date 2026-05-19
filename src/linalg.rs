@@ -283,6 +283,11 @@ impl<A, T: Float> CenteredOperator<A, T> {
     pub fn new(inner: A, means: Vec<T>) -> Self {
         Self { inner, means }
     }
+
+    /// Borrow the column means used by this operator.
+    pub fn means(&self) -> &[T] {
+        &self.means
+    }
 }
 
 impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for CenteredOperator<A, T> {
@@ -316,6 +321,116 @@ impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for CenteredOperator<A, T
             *yj -= mean * total;
         }
         Ok(())
+    }
+}
+
+/// Lazy column-scaled operator representing `A * diag(scales)`.
+#[derive(Clone, Debug)]
+pub struct ColumnScaledOperator<A, T> {
+    inner: A,
+    scales: Vec<T>,
+}
+
+impl<A, T: Float> ColumnScaledOperator<A, T> {
+    /// Create a column-scaled wrapper with one scale per column.
+    pub fn new(inner: A, scales: Vec<T>) -> Self {
+        Self { inner, scales }
+    }
+
+    /// Borrow the column scales used by this operator.
+    pub fn scales(&self) -> &[T] {
+        &self.scales
+    }
+}
+
+impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for ColumnScaledOperator<A, T> {
+    fn rows(&self) -> usize {
+        self.inner.rows()
+    }
+
+    fn cols(&self) -> usize {
+        self.inner.cols()
+    }
+
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if self.scales.len() != self.cols() {
+            return Err(Error::shape(vec![self.cols()], vec![self.scales.len()]));
+        }
+        if x.len() != self.cols() {
+            return Err(Error::shape(vec![self.cols()], vec![x.len()]));
+        }
+        let scaled = x
+            .iter()
+            .zip(&self.scales)
+            .map(|(&value, &scale)| value * scale)
+            .collect::<Vec<_>>();
+        self.inner.matvec(&scaled, y)
+    }
+
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if self.scales.len() != self.cols() {
+            return Err(Error::shape(vec![self.cols()], vec![self.scales.len()]));
+        }
+        self.inner.t_matvec(x, y)?;
+        for (yj, &scale) in y.iter_mut().zip(&self.scales) {
+            *yj *= scale;
+        }
+        Ok(())
+    }
+}
+
+/// Lazy row-scaled operator representing `diag(scales) * A`.
+#[derive(Clone, Debug)]
+pub struct RowScaledOperator<A, T> {
+    inner: A,
+    scales: Vec<T>,
+}
+
+impl<A, T: Float> RowScaledOperator<A, T> {
+    /// Create a row-scaled wrapper with one scale per row.
+    pub fn new(inner: A, scales: Vec<T>) -> Self {
+        Self { inner, scales }
+    }
+
+    /// Borrow the row scales used by this operator.
+    pub fn scales(&self) -> &[T] {
+        &self.scales
+    }
+}
+
+impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for RowScaledOperator<A, T> {
+    fn rows(&self) -> usize {
+        self.inner.rows()
+    }
+
+    fn cols(&self) -> usize {
+        self.inner.cols()
+    }
+
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if self.scales.len() != self.rows() {
+            return Err(Error::shape(vec![self.rows()], vec![self.scales.len()]));
+        }
+        self.inner.matvec(x, y)?;
+        for (yi, &scale) in y.iter_mut().zip(&self.scales) {
+            *yi *= scale;
+        }
+        Ok(())
+    }
+
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if self.scales.len() != self.rows() {
+            return Err(Error::shape(vec![self.rows()], vec![self.scales.len()]));
+        }
+        if x.len() != self.rows() {
+            return Err(Error::shape(vec![self.rows()], vec![x.len()]));
+        }
+        let scaled = x
+            .iter()
+            .zip(&self.scales)
+            .map(|(&value, &scale)| value * scale)
+            .collect::<Vec<_>>();
+        self.inner.t_matvec(&scaled, y)
     }
 }
 

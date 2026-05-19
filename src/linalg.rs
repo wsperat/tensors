@@ -365,32 +365,42 @@ pub struct SvdResult<T> {
 
 /// Modified Gram-Schmidt thin QR. Returns only `Q`.
 pub fn thin_qr<T: Float>(a: ArrayView2<'_, T>) -> Result<Array2<T>> {
-    let mut q = Array2::clone_contiguous(a);
-    let cols = q.cols();
-    for j in 0..cols {
-        for prev in 0..j {
+    let mut columns: Vec<Vec<T>> = Vec::new();
+    for j in 0..a.cols() {
+        let mut column = (0..a.rows()).map(|i| a[(i, j)]).collect::<Vec<_>>();
+        for prev in &columns {
             let mut projection = T::zero();
-            for i in 0..q.rows() {
-                projection += q[(i, prev)] * q[(i, j)];
+            for i in 0..a.rows() {
+                projection += prev[i] * column[i];
             }
-            for i in 0..q.rows() {
-                let prev_value = q[(i, prev)];
-                q[(i, j)] -= projection * prev_value;
+            for i in 0..a.rows() {
+                column[i] -= projection * prev[i];
             }
         }
         let mut norm = T::zero();
-        for i in 0..q.rows() {
-            norm += q[(i, j)] * q[(i, j)];
+        for &value in &column {
+            norm += value * value;
         }
         norm = norm.sqrt();
-        if norm <= T::from_f64(1e-12) || !norm.is_finite() {
-            return Err(Error::NumericalFailure("linearly dependent QR column"));
+        if norm <= T::from_f64(1e-12) {
+            continue;
         }
-        for i in 0..q.rows() {
-            q[(i, j)] /= norm;
+        if !norm.is_finite() {
+            return Err(Error::NumericalFailure("non-finite QR column norm"));
         }
+        for value in &mut column {
+            *value /= norm;
+        }
+        columns.push(column);
     }
-    Ok(q)
+    if columns.is_empty() && a.cols() > 0 {
+        return Err(Error::NumericalFailure(
+            "matrix has no independent QR columns",
+        ));
+    }
+    Ok(Array2::from_fn([a.rows(), columns.len()], |i, j| {
+        columns[j][i]
+    }))
 }
 
 /// Randomized range finder returning an orthonormal basis `Q`.
@@ -415,9 +425,9 @@ pub fn randomized_range_finder<T: Float, A: LinearOperator<T>>(
 
     for _ in 0..power_iterations {
         let q = thin_qr(y.view())?;
-        let mut z = Array2::zeros([a.cols(), l]);
+        let mut z = Array2::zeros([a.cols(), q.cols()]);
         a.t_matmat(q.view(), z.view_mut())?;
-        y = Array2::zeros([a.rows(), l]);
+        y = Array2::zeros([a.rows(), z.cols()]);
         a.matmat(z.view(), y.view_mut())?;
     }
 
@@ -433,6 +443,12 @@ pub fn randomized_svd<T: Float, A: LinearOperator<T>>(
     a: &A,
     options: RandomizedSvdOptions,
 ) -> Result<SvdResult<T>> {
+    if options.rank == 0 || options.rank > a.rows().min(a.cols()) {
+        return Err(Error::RankTooLarge {
+            requested: options.rank,
+            max: a.rows().min(a.cols()),
+        });
+    }
     let q = randomized_range_finder(
         a,
         options.rank,
@@ -440,10 +456,23 @@ pub fn randomized_svd<T: Float, A: LinearOperator<T>>(
         options.power_iterations,
         options.seed,
     )?;
-    let rank = options.rank.min(q.cols());
-    let u = Array2::from_fn([a.rows(), rank], |i, j| q[(i, j)]);
-    let s = vec![T::zero(); rank];
-    let vt = Array2::zeros([rank, a.cols()]);
+    let mut at_q = Array2::zeros([a.cols(), q.cols()]);
+    a.t_matmat(q.view(), at_q.view_mut())?;
+    let b = Array2::clone_contiguous(at_q.transpose_view());
+    let small = svd_small(b.view())?;
+    let rank = options.rank.min(small.s.len());
+    let u = if options.compute_u {
+        let projected = matmul(q.view(), small.u.view())?;
+        Array2::from_fn([a.rows(), rank], |i, j| projected[(i, j)])
+    } else {
+        Array2::zeros([0, 0])
+    };
+    let s = small.s.into_iter().take(rank).collect();
+    let vt = if options.compute_vt {
+        Array2::from_fn([rank, a.cols()], |i, j| small.vt[(i, j)])
+    } else {
+        Array2::zeros([0, 0])
+    };
     Ok(SvdResult { u, s, vt })
 }
 
@@ -457,4 +486,122 @@ pub fn explained_variance_ratio<T: Float>(s: &[T]) -> Vec<T> {
         .copied()
         .map(|value| value * value / total)
         .collect()
+}
+
+fn svd_small<T: Float>(a: ArrayView2<'_, T>) -> Result<SvdResult<T>> {
+    let gram = gram_left(a);
+    let mut eig = jacobi_symmetric(gram)?;
+    eig.sort_by(|left, right| {
+        right
+            .0
+            .partial_cmp(&left.0)
+            .unwrap_or(core::cmp::Ordering::Equal)
+    });
+
+    let rank = eig.len().min(a.rows()).min(a.cols());
+    let mut u = Array2::zeros([a.rows(), rank]);
+    let mut s = vec![T::zero(); rank];
+    for j in 0..rank {
+        let value = eig[j].0.max(0.0).sqrt();
+        s[j] = T::from_f64(value);
+        for i in 0..a.rows() {
+            u[(i, j)] = T::from_f64(eig[j].1[i]);
+        }
+    }
+
+    let mut vt = Array2::zeros([rank, a.cols()]);
+    for r in 0..rank {
+        if s[r] <= T::from_f64(1e-12) {
+            continue;
+        }
+        for col in 0..a.cols() {
+            let mut value = T::zero();
+            for row in 0..a.rows() {
+                value += u[(row, r)] * a[(row, col)];
+            }
+            vt[(r, col)] = value / s[r];
+        }
+    }
+    Ok(SvdResult { u, s, vt })
+}
+
+fn gram_left<T: Float>(a: ArrayView2<'_, T>) -> Array2<f64> {
+    Array2::from_fn([a.rows(), a.rows()], |i, j| {
+        let mut sum = 0.0;
+        for col in 0..a.cols() {
+            sum += a[(i, col)].to_f64() * a[(j, col)].to_f64();
+        }
+        sum
+    })
+}
+
+fn jacobi_symmetric(mut a: Array2<f64>) -> Result<Vec<(f64, Vec<f64>)>> {
+    if a.rows() != a.cols() {
+        return Err(Error::shape([a.rows(), a.rows()], a.shape()));
+    }
+    let n = a.rows();
+    let mut v = Array2::from_fn([n, n], |i, j| if i == j { 1.0 } else { 0.0 });
+    let max_iter = 64usize.saturating_mul(n.max(1)).saturating_mul(n.max(1));
+
+    for _ in 0..max_iter {
+        let mut p = 0;
+        let mut q = 0;
+        let mut max = 0.0;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let value = a[(i, j)].abs();
+                if value > max {
+                    max = value;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max < 1e-12 {
+            let mut result = Vec::with_capacity(n);
+            for col in 0..n {
+                let mut vector = Vec::with_capacity(n);
+                for row in 0..n {
+                    vector.push(v[(row, col)]);
+                }
+                result.push((a[(col, col)], vector));
+            }
+            return Ok(result);
+        }
+
+        let app = a[(p, p)];
+        let aqq = a[(q, q)];
+        let apq = a[(p, q)];
+        let tau = (aqq - app) / (2.0 * apq);
+        let t = tau.signum() / (tau.abs() + (1.0 + tau * tau).sqrt());
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+
+        for k in 0..n {
+            if k != p && k != q {
+                let akp = a[(k, p)];
+                let akq = a[(k, q)];
+                let new_kp = c * akp - s * akq;
+                let new_kq = s * akp + c * akq;
+                a[(k, p)] = new_kp;
+                a[(p, k)] = new_kp;
+                a[(k, q)] = new_kq;
+                a[(q, k)] = new_kq;
+            }
+        }
+
+        a[(p, p)] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
+        a[(q, q)] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
+        a[(p, q)] = 0.0;
+        a[(q, p)] = 0.0;
+
+        for k in 0..n {
+            let vkp = v[(k, p)];
+            let vkq = v[(k, q)];
+            v[(k, p)] = c * vkp - s * vkq;
+            v[(k, q)] = s * vkp + c * vkq;
+        }
+    }
+
+    Err(Error::NotConverged)
 }

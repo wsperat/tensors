@@ -105,3 +105,31 @@ fn randomized_range_finder_is_deterministic_for_seed() {
     assert_eq!(q1.shape(), [3, 2]);
     assert_eq!(q1.as_slice(), q2.as_slice());
 }
+
+#[test]
+fn randomized_svd_reconstructs_rank_one_matrix() {
+    let a = Array2::from_vec([3, 2], vec![3.0, 0.0, 4.0, 0.0, 0.0, 0.0]).unwrap();
+    let result = tensors::randomized_svd(
+        &a,
+        tensors::RandomizedSvdOptions {
+            rank: 1,
+            oversampling: 1,
+            power_iterations: 1,
+            seed: Some(7),
+            tolerance: None,
+            compute_u: true,
+            compute_vt: true,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(result.s.len(), 1);
+    assert_close(result.s[0], 5.0);
+
+    let sigma_vt = Array2::from_fn(result.vt.shape(), |i, j| result.s[i] * result.vt[(i, j)]);
+    let reconstructed = matmul(result.u.view(), sigma_vt.view()).unwrap();
+    assert_close(reconstructed[(0, 0)], 3.0);
+    assert_close(reconstructed[(1, 0)], 4.0);
+    assert_close(reconstructed[(0, 1)], 0.0);
+    assert_close(reconstructed[(1, 1)], 0.0);
+}

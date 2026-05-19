@@ -7,6 +7,7 @@ use crate::numeric::Float;
 use crate::rand::SmallRng;
 use crate::view2::{ArrayView2, ArrayViewMut2};
 use crate::view3::ArrayView3;
+use crate::workspace::Workspace;
 
 /// Compute a dot product.
 pub fn dot<T: Float>(x: &[T], y: &[T]) -> Result<T> {
@@ -87,16 +88,36 @@ pub fn gemm<T: Float>(
     beta: T,
     c: ArrayViewMut2<'_, T>,
 ) -> Result<()> {
-    gemm_blocked(GemmBlocked {
-        alpha,
-        a,
-        trans_a,
-        b,
-        trans_b,
-        beta,
-        c,
-        block_size: 32,
-    })
+    let mut workspace = Workspace::new();
+    gemm_with_workspace(alpha, a, trans_a, b, trans_b, beta, c, &mut workspace)
+}
+
+/// Checked matrix multiplication using caller-provided reusable workspace:
+/// `C = alpha * op(A) * op(B) + beta * C`.
+#[allow(clippy::too_many_arguments)]
+pub fn gemm_with_workspace<T: Float>(
+    alpha: T,
+    a: ArrayView2<'_, T>,
+    trans_a: bool,
+    b: ArrayView2<'_, T>,
+    trans_b: bool,
+    beta: T,
+    c: ArrayViewMut2<'_, T>,
+    workspace: &mut Workspace<T>,
+) -> Result<()> {
+    gemm_blocked_workspace(
+        GemmBlocked {
+            alpha,
+            a,
+            trans_a,
+            b,
+            trans_b,
+            beta,
+            c,
+            block_size: 32,
+        },
+        workspace,
+    )
 }
 
 struct GemmBlocked<'a, 'b, 'c, T> {
@@ -110,7 +131,10 @@ struct GemmBlocked<'a, 'b, 'c, T> {
     block_size: usize,
 }
 
-fn gemm_blocked<T: Float>(spec: GemmBlocked<'_, '_, '_, T>) -> Result<()> {
+fn gemm_blocked_workspace<T: Float>(
+    spec: GemmBlocked<'_, '_, '_, T>,
+    workspace: &mut Workspace<T>,
+) -> Result<()> {
     let GemmBlocked {
         alpha,
         a,
@@ -149,15 +173,18 @@ fn gemm_blocked<T: Float>(spec: GemmBlocked<'_, '_, '_, T>) -> Result<()> {
         let ib = block.min(m - i0);
         for p0 in (0..k_a).step_by(block) {
             let pb = block.min(k_a - p0);
-            let a_block = pack_op_block(a, trans_a, i0, p0, ib, pb);
             for j0 in (0..n).step_by(block) {
                 let jb = block.min(n - j0);
-                let b_block = pack_op_block(b, trans_b, p0, j0, pb, jb);
+                let (a_buffer, b_buffer) = workspace.two_buffers_mut(0, 1);
+                let a_block = a_buffer.zeros(ib * pb);
+                pack_op_block_into(a, trans_a, i0, p0, ib, pb, a_block);
+                let b_block = b_buffer.zeros(pb * jb);
+                pack_op_block_into(b, trans_b, p0, j0, pb, jb, b_block);
                 for i in 0..ib {
                     for j in 0..jb {
                         let mut sum = T::zero();
                         for p in 0..pb {
-                            sum += a_block[(i, p)] * b_block[(p, j)];
+                            sum += a_block[i * pb + p] * b_block[p * jb + j];
                         }
                         c[(i0 + i, j0 + j)] += alpha * sum;
                     }
@@ -168,21 +195,24 @@ fn gemm_blocked<T: Float>(spec: GemmBlocked<'_, '_, '_, T>) -> Result<()> {
     Ok(())
 }
 
-fn pack_op_block<T: Float>(
+fn pack_op_block_into<T: Float>(
     a: ArrayView2<'_, T>,
     trans: bool,
     row: usize,
     col: usize,
     rows: usize,
     cols: usize,
-) -> Array2<T> {
-    Array2::from_fn([rows, cols], |i, j| {
-        if trans {
-            a[(col + j, row + i)]
-        } else {
-            a[(row + i, col + j)]
+    out: &mut [T],
+) {
+    for i in 0..rows {
+        for j in 0..cols {
+            out[i * cols + j] = if trans {
+                a[(col + j, row + i)]
+            } else {
+                a[(row + i, col + j)]
+            };
         }
-    })
+    }
 }
 
 /// Return `A * B`.

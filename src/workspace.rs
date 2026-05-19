@@ -88,6 +88,26 @@ impl<T> Workspace<T> {
         &mut self.buffers[index]
     }
 
+    /// Get two distinct named scratch buffers.
+    pub fn two_buffers_mut(
+        &mut self,
+        left: usize,
+        right: usize,
+    ) -> (&mut ScratchBuffer<T>, &mut ScratchBuffer<T>) {
+        assert_ne!(left, right, "scratch buffer indices must be distinct");
+        let max = left.max(right);
+        while self.buffers.len() <= max {
+            self.buffers.push(ScratchBuffer::new());
+        }
+        if left < right {
+            let (head, tail) = self.buffers.split_at_mut(right);
+            (&mut head[left], &mut tail[0])
+        } else {
+            let (head, tail) = self.buffers.split_at_mut(left);
+            (&mut tail[0], &mut head[right])
+        }
+    }
+
     /// Clear initialized contents from every buffer while retaining capacity.
     pub fn clear(&mut self) {
         for buffer in &mut self.buffers {

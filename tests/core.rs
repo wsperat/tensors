@@ -2,9 +2,10 @@ use tensors::{
     Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
     RowScaledOperator, ScratchBuffer, StandardizedOperator, Workspace, approx_reconstruction_error,
     axpy, batch_randomized_svd, center_columns_inplace, centered_rows, column_means,
-    column_variances, dot, eigh_small, explained_variance_ratio, gemm, matmul, norm_l2, pack_block,
-    qr, randomized_range_finder, reorthogonalize, row_means, row_variances, scale_columns_inplace,
-    standardize_columns_inplace, standardize_rows_inplace, svd_small, thin_qr, unpack_block,
+    column_variances, dot, eigh_small, explained_variance_ratio, gemm, gemm_with_workspace, matmul,
+    norm_l2, pack_block, qr, randomized_range_finder, reorthogonalize, row_means, row_variances,
+    scale_columns_inplace, standardize_columns_inplace, standardize_rows_inplace, svd_small,
+    thin_qr, unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -382,6 +383,44 @@ fn gemm_handles_transpose_beta_and_strided_views() {
             assert_close(c[(i, j)], expected);
         }
     }
+}
+
+#[test]
+fn gemm_with_workspace_reuses_packed_buffers() {
+    let a = Array2::from_fn([40, 33], |i, j| (i + j) as f64);
+    let b = Array2::from_fn([33, 35], |i, j| (i * 2 + j) as f64);
+    let mut c = Array2::zeros([40, 35]);
+    let mut workspace = Workspace::<f64>::new();
+
+    gemm_with_workspace(
+        1.0,
+        a.view(),
+        false,
+        b.view(),
+        false,
+        0.0,
+        c.view_mut(),
+        &mut workspace,
+    )
+    .unwrap();
+    let first_capacity = workspace.buffer(0).capacity();
+
+    gemm_with_workspace(
+        0.5,
+        a.view(),
+        false,
+        b.view(),
+        false,
+        1.0,
+        c.view_mut(),
+        &mut workspace,
+    )
+    .unwrap();
+
+    assert!(first_capacity >= 32 * 32);
+    assert_eq!(workspace.buffer(0).capacity(), first_capacity);
+    let expected = (0..33).map(|p| a[(2, p)] * b[(p, 3)]).sum::<f64>() * 1.5;
+    assert_close(c[(2, 3)], expected);
 }
 
 #[test]

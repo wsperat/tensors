@@ -11,12 +11,12 @@ The first production baseline includes:
 - Immutable and mutable strided views for 2D, 3D, and dynamic-rank arrays.
 - Slicing, transpose views, axis matrix extraction, dynamic axis slicing, and
   contiguous row access.
-- Scalar kernels for `dot`, `axpy`, norms, elementwise operations, block packing,
-  and blocked `gemm`.
+- Scalar and explicit SIMD kernels for `dot`, `axpy`, norms, elementwise
+  operations, block packing, and blocked `gemm`.
 - A `LinearOperator` trait for dense, transposed, centered, scaled, standardized,
   and future sparse or streamed operators.
-- Reorthogonalized QR, small eigendecomposition/SVD, randomized SVD, and batched
-  randomized SVD over 3D tensor slices.
+- Reorthogonalized QR, small eigendecomposition/SVD, randomized SVD, and
+  sequential or Rayon-backed batched randomized SVD over 3D tensor slices.
 - Fallible constructors for checked dimension arithmetic and allocation errors.
 
 Owned arrays are row-major by default. Traffic/tensor workloads often scan time

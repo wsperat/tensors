@@ -9,6 +9,7 @@ use crate::view2::{ArrayView2, ArrayViewMut2};
 use crate::view3::ArrayView3;
 use crate::workspace::Workspace;
 use pulp::{Arch, Simd, WithSimd};
+use rayon::prelude::*;
 
 /// Compute a dot product.
 pub fn dot<T: Float>(x: &[T], y: &[T]) -> Result<T> {
@@ -1147,6 +1148,24 @@ pub fn batch_randomized_svd<T: Float>(
         results.push(randomized_svd(&matrix, options.clone())?);
     }
     Ok(results)
+}
+
+/// Run randomized SVD independently over each 2D slice using Rayon.
+///
+/// Results are returned in axis order, matching [`batch_randomized_svd`].
+pub fn batch_randomized_svd_parallel<T: Float>(
+    a: ArrayView3<'_, T>,
+    axis: Axis3,
+    options: RandomizedSvdOptions,
+) -> Result<Vec<SvdResult<T>>> {
+    let axis_index = axis.index();
+    (0..a.shape()[axis_index])
+        .into_par_iter()
+        .map(|index| {
+            let matrix = a.matrix_at(axis_index, index)?;
+            randomized_svd(&matrix, options.clone())
+        })
+        .collect()
 }
 
 /// Frobenius norm of `A - U diag(S) Vt`.

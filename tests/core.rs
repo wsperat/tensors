@@ -903,3 +903,35 @@ fn batch_randomized_svd_runs_over_tensor_slices() {
     assert_close(results[0].s[0], 5.0);
     assert_close(results[1].s[0], 13.0);
 }
+
+#[test]
+fn parallel_batch_randomized_svd_matches_sequential_order() {
+    let a = Array3::from_fn([4, 3, 2], |batch, row, col| {
+        if col == 0 && row < 2 {
+            (batch + row + 1) as f64
+        } else if col == 1 && row == 2 {
+            (batch + 2) as f64
+        } else {
+            0.0
+        }
+    });
+    let options = tensors::RandomizedSvdOptions {
+        rank: 1,
+        oversampling: 1,
+        power_iterations: 1,
+        seed: Some(44),
+        tolerance: None,
+        compute_u: true,
+        compute_vt: true,
+    };
+
+    let sequential = batch_randomized_svd(a.view(), Axis3::Axis0, options.clone()).unwrap();
+    let parallel = tensors::batch_randomized_svd_parallel(a.view(), Axis3::Axis0, options).unwrap();
+
+    assert_eq!(parallel.len(), sequential.len());
+    for (parallel_result, sequential_result) in parallel.iter().zip(&sequential) {
+        assert_close(parallel_result.s[0], sequential_result.s[0]);
+        assert_eq!(parallel_result.u.shape(), sequential_result.u.shape());
+        assert_eq!(parallel_result.vt.shape(), sequential_result.vt.shape());
+    }
+}

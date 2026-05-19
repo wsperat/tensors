@@ -1,9 +1,10 @@
 use tensors::{
     Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
     RowScaledOperator, ScratchBuffer, Workspace, approx_reconstruction_error, axpy,
-    batch_randomized_svd, center_columns_inplace, column_means, column_variances, dot,
+    batch_randomized_svd, center_columns_inplace, column_means, column_variances, dot, eigh_small,
     explained_variance_ratio, gemm, matmul, norm_l2, pack_block, qr, randomized_range_finder,
-    reorthogonalize, scale_columns_inplace, standardize_columns_inplace, thin_qr, unpack_block,
+    reorthogonalize, scale_columns_inplace, standardize_columns_inplace, svd_small, thin_qr,
+    unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -387,6 +388,35 @@ fn reorthogonalize_repairs_nearly_collinear_columns() {
     assert_close(qtq[(0, 0)], 1.0);
     assert_close(qtq[(1, 1)], 1.0);
     assert_close(qtq[(0, 1)], 0.0);
+}
+
+#[test]
+fn eigh_small_solves_symmetric_eigenproblem() {
+    let a = Array2::from_vec([2, 2], vec![2.0, 1.0, 1.0, 2.0]).unwrap();
+    let eig = eigh_small(a.view()).unwrap();
+
+    assert_close(eig.eigenvalues[0], 3.0);
+    assert_close(eig.eigenvalues[1], 1.0);
+    for col in 0..2 {
+        for row in 0..2 {
+            let av =
+                a[(row, 0)] * eig.eigenvectors[(0, col)] + a[(row, 1)] * eig.eigenvectors[(1, col)];
+            let lv = eig.eigenvalues[col] * eig.eigenvectors[(row, col)];
+            assert_close(av, lv);
+        }
+    }
+}
+
+#[test]
+fn svd_small_reconstructs_dense_projection() {
+    let a = Array2::from_vec([2, 3], vec![3.0, 0.0, 0.0, 0.0, 4.0, 0.0]).unwrap();
+    let svd = svd_small(a.view()).unwrap();
+
+    assert_eq!(svd.s.len(), 2);
+    assert_close(svd.s[0], 4.0);
+    assert_close(svd.s[1], 3.0);
+    let error = approx_reconstruction_error(a.view(), svd.u.view(), &svd.s, svd.vt.view()).unwrap();
+    assert_close(error, 0.0);
 }
 
 #[test]

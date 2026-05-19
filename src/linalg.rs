@@ -587,6 +587,15 @@ pub struct SvdResult<T> {
     pub vt: Array2<T>,
 }
 
+/// Symmetric eigendecomposition result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EighResult<T> {
+    /// Eigenvalues sorted in descending order.
+    pub eigenvalues: Vec<T>,
+    /// Eigenvectors stored as columns.
+    pub eigenvectors: Array2<T>,
+}
+
 /// Thin QR decomposition result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QrResult<T> {
@@ -781,7 +790,40 @@ pub fn explained_variance_ratio<T: Float>(s: &[T]) -> Vec<T> {
         .collect()
 }
 
-fn svd_small<T: Float>(a: ArrayView2<'_, T>) -> Result<SvdResult<T>> {
+/// Symmetric eigendecomposition for small dense matrices.
+pub fn eigh_small<T: Float>(a: ArrayView2<'_, T>) -> Result<EighResult<T>> {
+    if a.rows() != a.cols() {
+        return Err(Error::shape([a.rows(), a.rows()], a.shape()));
+    }
+    for i in 0..a.rows() {
+        for j in (i + 1)..a.cols() {
+            if (a[(i, j)] - a[(j, i)]).abs() > T::from_f64(1e-9) {
+                return Err(Error::NumericalFailure("matrix is not symmetric"));
+            }
+        }
+    }
+
+    let mut eig = jacobi_symmetric(Array2::from_fn(a.shape(), |i, j| a[(i, j)].to_f64()))?;
+    eig.sort_by(|left, right| {
+        right
+            .0
+            .partial_cmp(&left.0)
+            .unwrap_or(core::cmp::Ordering::Equal)
+    });
+
+    let eigenvalues = eig
+        .iter()
+        .map(|(value, _)| T::from_f64(*value))
+        .collect::<Vec<_>>();
+    let eigenvectors = Array2::from_fn([a.rows(), a.cols()], |i, j| T::from_f64(eig[j].1[i]));
+    Ok(EighResult {
+        eigenvalues,
+        eigenvectors,
+    })
+}
+
+/// Singular value decomposition for small dense matrices.
+pub fn svd_small<T: Float>(a: ArrayView2<'_, T>) -> Result<SvdResult<T>> {
     let gram = gram_left(a);
     let mut eig = jacobi_symmetric(gram)?;
     eig.sort_by(|left, right| {

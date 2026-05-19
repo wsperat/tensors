@@ -1,11 +1,12 @@
 use tensors::{
     Array2, Array3, ArrayN, Axis3, CenteredOperator, ColumnScaledOperator, LinearOperator,
     RowScaledOperator, ScratchBuffer, StandardizedOperator, Workspace, approx_reconstruction_error,
-    axpy, batch_randomized_svd, center_columns_inplace, centered_rows, column_means,
-    column_variances, dot, eigh_small, explained_variance_ratio, gemm, gemm_with_workspace, matmul,
-    norm_l2, pack_block, qr, randomized_range_finder, randomized_svd_with_error, reorthogonalize,
-    row_means, row_variances, scale_columns_inplace, standardize_columns_inplace,
-    standardize_rows_inplace, svd_small, thin_qr, unpack_block,
+    axpy, axpy_f32, axpy_f64, batch_randomized_svd, center_columns_inplace, centered_rows,
+    column_means, column_variances, dot, dot_f32, dot_f64, eigh_small, explained_variance_ratio,
+    gemm, gemm_with_workspace, matmul, norm_l2, norm_l2_f32, norm_l2_f64, pack_block, qr,
+    randomized_range_finder, randomized_svd_with_error, reorthogonalize, row_means, row_variances,
+    scale_columns_inplace, standardize_columns_inplace, standardize_rows_inplace, svd_small,
+    thin_qr, unpack_block,
 };
 
 fn assert_close(left: f64, right: f64) {
@@ -304,6 +305,46 @@ fn level1_kernels_match_expected_values() {
     assert_eq!(y, [6.0, 9.0, 12.0]);
     assert_close(norm_l2(&[3.0, 4.0]), 5.0);
     assert_eq!(explained_variance_ratio(&[3.0, 4.0]), vec![0.36, 0.64]);
+}
+
+#[test]
+fn simd_level1_kernels_match_scalar_paths() {
+    let x64 = (0..257)
+        .map(|value| value as f64 * 0.25 - 12.0)
+        .collect::<Vec<_>>();
+    let mut y64 = (0..257)
+        .map(|value| value as f64 * -0.5 + 7.0)
+        .collect::<Vec<_>>();
+    let mut expected_y64 = y64.clone();
+
+    assert_close(dot_f64(&x64, &y64).unwrap(), dot(&x64, &y64).unwrap());
+    axpy(1.75, &x64, &mut expected_y64).unwrap();
+    axpy_f64(1.75, &x64, &mut y64).unwrap();
+    for (actual, expected) in y64.iter().zip(&expected_y64) {
+        assert_close(*actual, *expected);
+    }
+    assert_close(norm_l2_f64(&x64), norm_l2(&x64));
+
+    let x32 = x64.iter().map(|&value| value as f32).collect::<Vec<_>>();
+    let mut y32 = y64.iter().map(|&value| value as f32).collect::<Vec<_>>();
+    let mut expected_y32 = y32.clone();
+
+    assert!((dot_f32(&x32, &y32).unwrap() - dot(&x32, &y32).unwrap()).abs() < 1e-3);
+    axpy(0.25, &x32, &mut expected_y32).unwrap();
+    axpy_f32(0.25, &x32, &mut y32).unwrap();
+    for (actual, expected) in y32.iter().zip(&expected_y32) {
+        assert!((*actual - *expected).abs() < 1e-5);
+    }
+    assert!((norm_l2_f32(&x32) - norm_l2(&x32)).abs() < 1e-4);
+
+    assert!(matches!(
+        dot_f64(&x64[..3], &y64[..2]),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
+    assert!(matches!(
+        axpy_f32(1.0, &x32[..3], &mut y32[..2]),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
 }
 
 #[test]

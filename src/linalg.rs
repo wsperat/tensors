@@ -8,6 +8,7 @@ use crate::rand::SmallRng;
 use crate::view2::{ArrayView2, ArrayViewMut2};
 use crate::view3::ArrayView3;
 use crate::workspace::Workspace;
+use pulp::{Arch, Simd, WithSimd};
 
 /// Compute a dot product.
 pub fn dot<T: Float>(x: &[T], y: &[T]) -> Result<T> {
@@ -35,6 +36,144 @@ pub fn norm_l2<T: Float>(x: &[T]) -> T {
         .map(|value| value * value)
         .sum::<T>()
         .sqrt()
+}
+
+/// Compute a dot product using explicit SIMD for contiguous `f32` slices.
+pub fn dot_f32(x: &[f32], y: &[f32]) -> Result<f32> {
+    if x.len() != y.len() {
+        return Err(Error::shape(vec![x.len()], vec![y.len()]));
+    }
+    Ok(Arch::new().dispatch(DotF32 { x, y }))
+}
+
+/// Compute a dot product using explicit SIMD for contiguous `f64` slices.
+pub fn dot_f64(x: &[f64], y: &[f64]) -> Result<f64> {
+    if x.len() != y.len() {
+        return Err(Error::shape(vec![x.len()], vec![y.len()]));
+    }
+    Ok(Arch::new().dispatch(DotF64 { x, y }))
+}
+
+/// Compute `y += alpha * x` using explicit SIMD for contiguous `f32` slices.
+pub fn axpy_f32(alpha: f32, x: &[f32], y: &mut [f32]) -> Result<()> {
+    if x.len() != y.len() {
+        return Err(Error::shape(vec![x.len()], vec![y.len()]));
+    }
+    Arch::new().dispatch(AxpyF32 { alpha, x, y });
+    Ok(())
+}
+
+/// Compute `y += alpha * x` using explicit SIMD for contiguous `f64` slices.
+pub fn axpy_f64(alpha: f64, x: &[f64], y: &mut [f64]) -> Result<()> {
+    if x.len() != y.len() {
+        return Err(Error::shape(vec![x.len()], vec![y.len()]));
+    }
+    Arch::new().dispatch(AxpyF64 { alpha, x, y });
+    Ok(())
+}
+
+/// Euclidean norm using explicit SIMD for contiguous `f32` slices.
+pub fn norm_l2_f32(x: &[f32]) -> f32 {
+    dot_f32(x, x)
+        .expect("matching input slices are valid")
+        .sqrt()
+}
+
+/// Euclidean norm using explicit SIMD for contiguous `f64` slices.
+pub fn norm_l2_f64(x: &[f64]) -> f64 {
+    dot_f64(x, x)
+        .expect("matching input slices are valid")
+        .sqrt()
+}
+
+struct DotF32<'a> {
+    x: &'a [f32],
+    y: &'a [f32],
+}
+
+impl WithSimd for DotF32<'_> {
+    type Output = f32;
+
+    fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
+        let (x_head, x_tail) = S::as_simd_f32s(self.x);
+        let (y_head, y_tail) = S::as_simd_f32s(self.y);
+        let mut acc = simd.splat_f32s(0.0);
+        for (&x, &y) in x_head.iter().zip(y_head) {
+            acc = simd.mul_add_f32s(x, y, acc);
+        }
+        let mut sum = simd.reduce_sum_f32s(acc);
+        for (&x, &y) in x_tail.iter().zip(y_tail) {
+            sum += x * y;
+        }
+        sum
+    }
+}
+
+struct DotF64<'a> {
+    x: &'a [f64],
+    y: &'a [f64],
+}
+
+impl WithSimd for DotF64<'_> {
+    type Output = f64;
+
+    fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
+        let (x_head, x_tail) = S::as_simd_f64s(self.x);
+        let (y_head, y_tail) = S::as_simd_f64s(self.y);
+        let mut acc = simd.splat_f64s(0.0);
+        for (&x, &y) in x_head.iter().zip(y_head) {
+            acc = simd.mul_add_f64s(x, y, acc);
+        }
+        let mut sum = simd.reduce_sum_f64s(acc);
+        for (&x, &y) in x_tail.iter().zip(y_tail) {
+            sum += x * y;
+        }
+        sum
+    }
+}
+
+struct AxpyF32<'a> {
+    alpha: f32,
+    x: &'a [f32],
+    y: &'a mut [f32],
+}
+
+impl WithSimd for AxpyF32<'_> {
+    type Output = ();
+
+    fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
+        let (x_head, x_tail) = S::as_simd_f32s(self.x);
+        let (y_head, y_tail) = S::as_mut_simd_f32s(self.y);
+        let alpha = simd.splat_f32s(self.alpha);
+        for (y, &x) in y_head.iter_mut().zip(x_head) {
+            *y = simd.mul_add_f32s(alpha, x, *y);
+        }
+        for (y, &x) in y_tail.iter_mut().zip(x_tail) {
+            *y += self.alpha * x;
+        }
+    }
+}
+
+struct AxpyF64<'a> {
+    alpha: f64,
+    x: &'a [f64],
+    y: &'a mut [f64],
+}
+
+impl WithSimd for AxpyF64<'_> {
+    type Output = ();
+
+    fn with_simd<S: Simd>(self, simd: S) -> Self::Output {
+        let (x_head, x_tail) = S::as_simd_f64s(self.x);
+        let (y_head, y_tail) = S::as_mut_simd_f64s(self.y);
+        let alpha = simd.splat_f64s(self.alpha);
+        for (y, &x) in y_head.iter_mut().zip(x_head) {
+            *y = simd.mul_add_f64s(alpha, x, *y);
+        }
+        for (y, &x) in y_tail.iter_mut().zip(x_tail) {
+            *y += self.alpha * x;
+        }
+    }
 }
 
 /// Copy a rectangular view block into compact row-major storage.
@@ -180,13 +319,26 @@ fn gemm_blocked_workspace<T: Float>(
                 pack_op_block_into(a, trans_a, i0, p0, ib, pb, a_block);
                 let b_block = b_buffer.zeros(pb * jb);
                 pack_op_block_into(b, trans_b, p0, j0, pb, jb, b_block);
-                for i in 0..ib {
-                    for j in 0..jb {
-                        let mut sum = T::zero();
-                        for p in 0..pb {
-                            sum += a_block[i * pb + p] * b_block[p * jb + j];
-                        }
-                        c[(i0 + i, j0 + j)] += alpha * sum;
+                for i in (0..ib).step_by(4) {
+                    for j in (0..jb).step_by(4) {
+                        let rows = 4.min(ib - i);
+                        let cols = 4.min(jb - j);
+                        microkernel_4x4(
+                            alpha,
+                            PackedBlock {
+                                data: &a_block[i * pb..],
+                                rows,
+                                cols: pb,
+                            },
+                            PackedBlock {
+                                data: &b_block[j..],
+                                rows: pb,
+                                cols: jb,
+                            },
+                            &mut c,
+                            [i0 + i, j0 + j],
+                            cols,
+                        );
                     }
                 }
             }
@@ -212,6 +364,109 @@ fn pack_op_block_into<T: Float>(
                 a[(row + i, col + j)]
             };
         }
+    }
+}
+
+struct PackedBlock<'a, T> {
+    data: &'a [T],
+    rows: usize,
+    cols: usize,
+}
+
+fn microkernel_4x4<T: Float>(
+    alpha: T,
+    a: PackedBlock<'_, T>,
+    b: PackedBlock<'_, T>,
+    c: &mut ArrayViewMut2<'_, T>,
+    c_origin: [usize; 2],
+    c_cols: usize,
+) {
+    let mut c00 = T::zero();
+    let mut c01 = T::zero();
+    let mut c02 = T::zero();
+    let mut c03 = T::zero();
+    let mut c10 = T::zero();
+    let mut c11 = T::zero();
+    let mut c12 = T::zero();
+    let mut c13 = T::zero();
+    let mut c20 = T::zero();
+    let mut c21 = T::zero();
+    let mut c22 = T::zero();
+    let mut c23 = T::zero();
+    let mut c30 = T::zero();
+    let mut c31 = T::zero();
+    let mut c32 = T::zero();
+    let mut c33 = T::zero();
+
+    for p in 0..a.cols {
+        let b0 = b.data[p * b.cols];
+        let b1 = if c_cols > 1 {
+            b.data[p * b.cols + 1]
+        } else {
+            T::zero()
+        };
+        let b2 = if c_cols > 2 {
+            b.data[p * b.cols + 2]
+        } else {
+            T::zero()
+        };
+        let b3 = if c_cols > 3 {
+            b.data[p * b.cols + 3]
+        } else {
+            T::zero()
+        };
+
+        let a0 = a.data[p];
+        c00 += a0 * b0;
+        c01 += a0 * b1;
+        c02 += a0 * b2;
+        c03 += a0 * b3;
+
+        if a.rows > 1 {
+            let a1 = a.data[a.cols + p];
+            c10 += a1 * b0;
+            c11 += a1 * b1;
+            c12 += a1 * b2;
+            c13 += a1 * b3;
+        }
+        if a.rows > 2 {
+            let a2 = a.data[2 * a.cols + p];
+            c20 += a2 * b0;
+            c21 += a2 * b1;
+            c22 += a2 * b2;
+            c23 += a2 * b3;
+        }
+        if a.rows > 3 {
+            let a3 = a.data[3 * a.cols + p];
+            c30 += a3 * b0;
+            c31 += a3 * b1;
+            c32 += a3 * b2;
+            c33 += a3 * b3;
+        }
+    }
+
+    accumulate_tile(alpha, c, c_origin, 0, &[c00, c01, c02, c03], c_cols);
+    if a.rows > 1 {
+        accumulate_tile(alpha, c, c_origin, 1, &[c10, c11, c12, c13], c_cols);
+    }
+    if a.rows > 2 {
+        accumulate_tile(alpha, c, c_origin, 2, &[c20, c21, c22, c23], c_cols);
+    }
+    if a.rows > 3 {
+        accumulate_tile(alpha, c, c_origin, 3, &[c30, c31, c32, c33], c_cols);
+    }
+}
+
+fn accumulate_tile<T: Float>(
+    alpha: T,
+    c: &mut ArrayViewMut2<'_, T>,
+    origin: [usize; 2],
+    row: usize,
+    values: &[T; 4],
+    cols: usize,
+) {
+    for col in 0..cols {
+        c[(origin[0] + row, origin[1] + col)] += alpha * values[col];
     }
 }
 

@@ -14,6 +14,13 @@ cargo test --doc
 cargo package --list
 ```
 
+For profiling a traffic-tensor workload:
+
+```sh
+cargo run --release --example traffic_profile -- smoke
+cargo run --release --example traffic_profile -- city-month
+```
+
 ## Design Constraints
 
 - Do not add BLAS, LAPACK, Python, or other runtime dependencies.

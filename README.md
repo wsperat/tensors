@@ -52,6 +52,25 @@ cargo package --list
 The crate is implemented without `unsafe` code. CI enforces this with the
 same clippy denial shown above.
 
+## Profiling
+
+Run the traffic-oriented profiling harness with:
+
+```sh
+cargo run --release --example traffic_profile -- smoke
+cargo run --release --example traffic_profile -- city-month
+cargo run --release --example traffic_profile -- metro-quarter
+cargo run --release --example traffic_profile -- country-year
+```
+
+The harness uses synthetic traffic speed tensors shaped like days by sensors by
+5-minute intervals. Larger city/country profiles are processed in day windows
+instead of materializing a full months- or years-long tensor at once, matching
+the way large traffic estimation pipelines are typically operated. Each window
+exercises column standardization, workspace-backed GEMM, lazy standardized
+operators, randomized SVD, and, for smaller profiles, batched randomized SVD
+over daily sensor-time matrices.
+
 ## License
 
 Licensed under either of:

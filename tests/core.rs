@@ -217,6 +217,84 @@ fn fallible_constructors_report_dimension_overflow() {
 }
 
 #[test]
+fn empty_arrays_and_views_are_well_defined() {
+    let empty_rows = Array2::<f64>::zeros([0, 3]);
+    assert!(empty_rows.is_empty());
+    assert_eq!(empty_rows.shape(), [0, 3]);
+    assert_eq!(empty_rows.view().as_slice(), Some(&[][..]));
+    assert_close(empty_rows.mean(), 0.0);
+    assert_close(empty_rows.max_abs(), 0.0);
+
+    let empty_cols = Array2::<f64>::zeros([3, 0]);
+    assert_eq!(empty_cols.row_slice(1).unwrap(), &[][..]);
+    assert_eq!(empty_cols.view().row_slice(1).unwrap(), Some(&[][..]));
+
+    let empty_tensor = Array3::<f64>::zeros([2, 0, 4]);
+    assert!(empty_tensor.is_empty());
+    assert_eq!(empty_tensor.view().as_slice(), Some(&[][..]));
+
+    let empty_dynamic = ArrayN::<f64>::zeros(vec![2, 0, 4]);
+    assert!(empty_dynamic.is_empty());
+    assert_eq!(empty_dynamic.view().as_slice(), Some(&[][..]));
+}
+
+#[test]
+fn invalid_axes_ranges_and_indices_return_errors() {
+    let a = Array2::from_vec([2, 3], vec![1, 2, 3, 4, 5, 6]).unwrap();
+    assert!(matches!(
+        a.rows_range(2, 1),
+        Err(tensors::Error::IndexOutOfBounds)
+    ));
+    assert!(matches!(
+        a.cols_range(0, 4),
+        Err(tensors::Error::IndexOutOfBounds)
+    ));
+    assert!(matches!(
+        a.row_slice(2),
+        Err(tensors::Error::IndexOutOfBounds)
+    ));
+    assert!(matches!(
+        pack_block(a.view(), 1, 2, 2, 2),
+        Err(tensors::Error::IndexOutOfBounds)
+    ));
+
+    let tensor = Array3::filled([2, 2, 2], 0);
+    assert!(matches!(
+        tensor.view().matrix_at(3, 0),
+        Err(tensors::Error::AxisOutOfBounds { axis: 3, ndim: 3 })
+    ));
+    assert!(matches!(
+        tensor.view().matrix_at(1, 2),
+        Err(tensors::Error::IndexOutOfBounds)
+    ));
+
+    let dynamic = ArrayN::filled(vec![2, 2, 2], 0);
+    assert!(matches!(
+        dynamic.slice_axis(3, 0),
+        Err(tensors::Error::AxisOutOfBounds { axis: 3, ndim: 3 })
+    ));
+    assert!(matches!(
+        dynamic.slice_axis(1, 2),
+        Err(tensors::Error::IndexOutOfBounds)
+    ));
+}
+
+#[test]
+fn dynamic_slicing_can_reach_rank_zero() {
+    let a = ArrayN::from_vec(vec![2, 2], vec![1, 2, 3, 4]).unwrap();
+    let scalar = a.slice_axis(0, 1).unwrap().slice_axis(0, 0).unwrap();
+
+    assert_eq!(scalar.ndim(), 0);
+    assert_eq!(scalar.shape(), &[] as &[usize]);
+    assert_eq!(scalar.len(), 1);
+    assert_eq!(scalar.get(&[]), Some(&3));
+    assert!(matches!(
+        scalar.slice_axis(0, 0),
+        Err(tensors::Error::AxisOutOfBounds { axis: 0, ndim: 0 })
+    ));
+}
+
+#[test]
 fn level1_kernels_match_expected_values() {
     let x = [1.0, 2.0, 3.0];
     let mut y = [4.0, 5.0, 6.0];
@@ -311,6 +389,47 @@ fn preprocessing_helpers_center_scale_and_standardize() {
         row_standardized.as_slice(),
         &[-1.0, 1.0, -1.0, 1.0, -1.0, 1.0]
     );
+
+    let mut constant = Array2::from_vec([2, 2], vec![5.0, 5.0, 1.0, 3.0]).unwrap();
+    let (means, scales) = standardize_rows_inplace(constant.view_mut()).unwrap();
+    assert_eq!(means, vec![5.0, 2.0]);
+    assert_eq!(scales, vec![1.0, 1.0]);
+    assert_eq!(constant.as_slice(), &[0.0, 0.0, -1.0, 1.0]);
+}
+
+#[test]
+fn shape_mismatch_errors_are_reported_consistently() {
+    let mut a = Array2::<f64>::zeros([2, 2]);
+    let b = Array2::<f64>::zeros([2, 3]);
+    assert!(matches!(
+        a.add_assign_view(b.view()),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
+    assert!(matches!(
+        a.dot(b.view()),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
+    assert!(matches!(
+        gemm(
+            1.0,
+            a.view(),
+            false,
+            b.view(),
+            false,
+            0.0,
+            Array2::<f64>::zeros([2, 2]).view_mut()
+        ),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
+    assert!(matches!(
+        column_variances(a.view(), &[0.0]),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
+    assert!(matches!(
+        StandardizedOperator::new(a.clone(), vec![0.0], vec![1.0])
+            .matvec(&[1.0, 2.0], &mut [0.0; 2]),
+        Err(tensors::Error::ShapeMismatch { .. })
+    ));
 }
 
 #[test]
@@ -649,6 +768,71 @@ fn randomized_svd_can_return_singular_values_only() {
     assert_eq!(result.s, vec![5.0]);
     assert_eq!(result.u.shape(), [0, 0]);
     assert_eq!(result.vt.shape(), [0, 0]);
+}
+
+#[test]
+fn randomized_svd_rejects_invalid_ranks_and_vector_flags_work() {
+    let a = Array2::from_vec([3, 2], vec![1.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
+
+    assert!(matches!(
+        tensors::randomized_svd(
+            &a,
+            tensors::RandomizedSvdOptions {
+                rank: 0,
+                ..tensors::RandomizedSvdOptions::default()
+            }
+        ),
+        Err(tensors::Error::RankTooLarge {
+            requested: 0,
+            max: 2
+        })
+    ));
+    assert!(matches!(
+        tensors::randomized_svd(
+            &a,
+            tensors::RandomizedSvdOptions {
+                rank: 3,
+                ..tensors::RandomizedSvdOptions::default()
+            }
+        ),
+        Err(tensors::Error::RankTooLarge {
+            requested: 3,
+            max: 2
+        })
+    ));
+
+    let (u_only, error) = randomized_svd_with_error(
+        a.view(),
+        tensors::RandomizedSvdOptions {
+            rank: 2,
+            oversampling: 0,
+            power_iterations: 1,
+            seed: Some(12),
+            tolerance: None,
+            compute_u: true,
+            compute_vt: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(u_only.u.shape(), [3, 2]);
+    assert_eq!(u_only.vt.shape(), [0, 0]);
+    assert!(error >= 0.0);
+
+    let (vt_only, _) = randomized_svd_with_error(
+        a.view(),
+        tensors::RandomizedSvdOptions {
+            compute_u: false,
+            compute_vt: true,
+            rank: 2,
+            oversampling: 0,
+            power_iterations: 1,
+            seed: Some(12),
+            tolerance: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(vt_only.u.shape(), [0, 0]);
+    assert_eq!(vt_only.vt.shape(), [2, 2]);
 }
 
 #[test]

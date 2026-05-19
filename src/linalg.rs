@@ -1,0 +1,460 @@
+//! Pure Rust scalar linear algebra kernels and operators.
+
+use crate::array2::Array2;
+use crate::error::{Error, Result};
+use crate::numeric::Float;
+use crate::rand::SmallRng;
+use crate::view2::{ArrayView2, ArrayViewMut2};
+
+/// Compute a dot product.
+pub fn dot<T: Float>(x: &[T], y: &[T]) -> Result<T> {
+    if x.len() != y.len() {
+        return Err(Error::shape(vec![x.len()], vec![y.len()]));
+    }
+    Ok(x.iter().zip(y).map(|(&a, &b)| a * b).sum())
+}
+
+/// Compute `y += alpha * x`.
+pub fn axpy<T: Float>(alpha: T, x: &[T], y: &mut [T]) -> Result<()> {
+    if x.len() != y.len() {
+        return Err(Error::shape(vec![x.len()], vec![y.len()]));
+    }
+    for (yi, &xi) in y.iter_mut().zip(x) {
+        *yi += alpha * xi;
+    }
+    Ok(())
+}
+
+/// Euclidean norm.
+pub fn norm_l2<T: Float>(x: &[T]) -> T {
+    x.iter()
+        .copied()
+        .map(|value| value * value)
+        .sum::<T>()
+        .sqrt()
+}
+
+/// Checked matrix multiplication with transpose flags:
+/// `C = alpha * op(A) * op(B) + beta * C`.
+pub fn gemm<T: Float>(
+    alpha: T,
+    a: ArrayView2<'_, T>,
+    trans_a: bool,
+    b: ArrayView2<'_, T>,
+    trans_b: bool,
+    beta: T,
+    mut c: ArrayViewMut2<'_, T>,
+) -> Result<()> {
+    let (m, k_a) = if trans_a {
+        (a.cols(), a.rows())
+    } else {
+        (a.rows(), a.cols())
+    };
+    let (k_b, n) = if trans_b {
+        (b.cols(), b.rows())
+    } else {
+        (b.rows(), b.cols())
+    };
+    if k_a != k_b {
+        return Err(Error::shape(vec![m, k_a], vec![k_b, n]));
+    }
+    if c.shape() != [m, n] {
+        return Err(Error::shape(vec![m, n], c.shape()));
+    }
+
+    for i in 0..m {
+        for j in 0..n {
+            let mut sum = T::zero();
+            for p in 0..k_a {
+                let av = if trans_a { a[(p, i)] } else { a[(i, p)] };
+                let bv = if trans_b { b[(j, p)] } else { b[(p, j)] };
+                sum += av * bv;
+            }
+            c[(i, j)] = alpha * sum + beta * c[(i, j)];
+        }
+    }
+    Ok(())
+}
+
+/// Return `A * B`.
+pub fn matmul<T: Float>(a: ArrayView2<'_, T>, b: ArrayView2<'_, T>) -> Result<Array2<T>> {
+    if a.cols() != b.rows() {
+        return Err(Error::shape(a.shape(), b.shape()));
+    }
+    let mut c = Array2::zeros([a.rows(), b.cols()]);
+    gemm(T::one(), a, false, b, false, T::zero(), c.view_mut())?;
+    Ok(c)
+}
+
+/// Matrix-like object usable by algorithms without requiring materialization.
+pub trait LinearOperator<T: Float> {
+    /// Number of rows.
+    fn rows(&self) -> usize;
+    /// Number of columns.
+    fn cols(&self) -> usize;
+
+    /// Compute `y = A x`.
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()>;
+
+    /// Compute `y = A^T x`.
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()>;
+
+    /// Compute `Y = A X`.
+    fn matmat(&self, x: ArrayView2<'_, T>, mut y: ArrayViewMut2<'_, T>) -> Result<()> {
+        if x.rows() != self.cols() || y.shape() != [self.rows(), x.cols()] {
+            return Err(Error::shape(vec![self.cols(), x.cols()], x.shape()));
+        }
+        for col in 0..x.cols() {
+            let mut input = vec![T::zero(); x.rows()];
+            let mut output = vec![T::zero(); y.rows()];
+            for row in 0..x.rows() {
+                input[row] = x[(row, col)];
+            }
+            self.matvec(&input, &mut output)?;
+            for row in 0..y.rows() {
+                y[(row, col)] = output[row];
+            }
+        }
+        Ok(())
+    }
+
+    /// Compute `Y = A^T X`.
+    fn t_matmat(&self, x: ArrayView2<'_, T>, mut y: ArrayViewMut2<'_, T>) -> Result<()> {
+        if x.rows() != self.rows() || y.shape() != [self.cols(), x.cols()] {
+            return Err(Error::shape(vec![self.rows(), x.cols()], x.shape()));
+        }
+        for col in 0..x.cols() {
+            let mut input = vec![T::zero(); x.rows()];
+            let mut output = vec![T::zero(); y.rows()];
+            for row in 0..x.rows() {
+                input[row] = x[(row, col)];
+            }
+            self.t_matvec(&input, &mut output)?;
+            for row in 0..y.rows() {
+                y[(row, col)] = output[row];
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<T: Float> LinearOperator<T> for Array2<T> {
+    fn rows(&self) -> usize {
+        self.rows()
+    }
+
+    fn cols(&self) -> usize {
+        self.cols()
+    }
+
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if x.len() != self.cols() || y.len() != self.rows() {
+            return Err(Error::shape(
+                vec![self.cols(), self.rows()],
+                vec![x.len(), y.len()],
+            ));
+        }
+        for i in 0..self.rows() {
+            let mut sum = T::zero();
+            for j in 0..self.cols() {
+                sum += self[(i, j)] * x[j];
+            }
+            y[i] = sum;
+        }
+        Ok(())
+    }
+
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if x.len() != self.rows() || y.len() != self.cols() {
+            return Err(Error::shape(
+                vec![self.rows(), self.cols()],
+                vec![x.len(), y.len()],
+            ));
+        }
+        y.fill(T::zero());
+        for i in 0..self.rows() {
+            for j in 0..self.cols() {
+                y[j] += self[(i, j)] * x[i];
+            }
+        }
+        Ok(())
+    }
+
+    fn matmat(&self, x: ArrayView2<'_, T>, y: ArrayViewMut2<'_, T>) -> Result<()> {
+        gemm(T::one(), self.view(), false, x, false, T::zero(), y)
+    }
+
+    fn t_matmat(&self, x: ArrayView2<'_, T>, y: ArrayViewMut2<'_, T>) -> Result<()> {
+        gemm(T::one(), self.view(), true, x, false, T::zero(), y)
+    }
+}
+
+impl<T: Float> LinearOperator<T> for ArrayView2<'_, T> {
+    fn rows(&self) -> usize {
+        self.rows()
+    }
+
+    fn cols(&self) -> usize {
+        self.cols()
+    }
+
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if x.len() != self.cols() || y.len() != self.rows() {
+            return Err(Error::shape(
+                vec![self.cols(), self.rows()],
+                vec![x.len(), y.len()],
+            ));
+        }
+        for i in 0..self.rows() {
+            let mut sum = T::zero();
+            for j in 0..self.cols() {
+                sum += self[(i, j)] * x[j];
+            }
+            y[i] = sum;
+        }
+        Ok(())
+    }
+
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if x.len() != self.rows() || y.len() != self.cols() {
+            return Err(Error::shape(
+                vec![self.rows(), self.cols()],
+                vec![x.len(), y.len()],
+            ));
+        }
+        y.fill(T::zero());
+        for i in 0..self.rows() {
+            for j in 0..self.cols() {
+                y[j] += self[(i, j)] * x[i];
+            }
+        }
+        Ok(())
+    }
+
+    fn matmat(&self, x: ArrayView2<'_, T>, y: ArrayViewMut2<'_, T>) -> Result<()> {
+        gemm(T::one(), *self, false, x, false, T::zero(), y)
+    }
+
+    fn t_matmat(&self, x: ArrayView2<'_, T>, y: ArrayViewMut2<'_, T>) -> Result<()> {
+        gemm(T::one(), *self, true, x, false, T::zero(), y)
+    }
+}
+
+/// Lazy transpose wrapper.
+#[derive(Clone, Copy, Debug)]
+pub struct Transpose<A> {
+    inner: A,
+}
+
+impl<A> Transpose<A> {
+    /// Wrap an operator as its transpose.
+    pub fn new(inner: A) -> Self {
+        Self { inner }
+    }
+}
+
+impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for Transpose<A> {
+    fn rows(&self) -> usize {
+        self.inner.cols()
+    }
+
+    fn cols(&self) -> usize {
+        self.inner.rows()
+    }
+
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        self.inner.t_matvec(x, y)
+    }
+
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        self.inner.matvec(x, y)
+    }
+}
+
+/// Lazy column-centered operator.
+#[derive(Clone, Debug)]
+pub struct CenteredOperator<A, T> {
+    inner: A,
+    means: Vec<T>,
+}
+
+impl<A, T: Float> CenteredOperator<A, T> {
+    /// Create a column-centered wrapper with one mean per column.
+    pub fn new(inner: A, means: Vec<T>) -> Self {
+        Self { inner, means }
+    }
+}
+
+impl<T: Float, A: LinearOperator<T>> LinearOperator<T> for CenteredOperator<A, T> {
+    fn rows(&self) -> usize {
+        self.inner.rows()
+    }
+
+    fn cols(&self) -> usize {
+        self.inner.cols()
+    }
+
+    fn matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if self.means.len() != self.cols() {
+            return Err(Error::shape(vec![self.cols()], vec![self.means.len()]));
+        }
+        self.inner.matvec(x, y)?;
+        let correction: T = self.means.iter().zip(x).map(|(&mean, &xj)| mean * xj).sum();
+        for yi in y {
+            *yi -= correction;
+        }
+        Ok(())
+    }
+
+    fn t_matvec(&self, x: &[T], y: &mut [T]) -> Result<()> {
+        if self.means.len() != self.cols() {
+            return Err(Error::shape(vec![self.cols()], vec![self.means.len()]));
+        }
+        self.inner.t_matvec(x, y)?;
+        let total: T = x.iter().copied().sum();
+        for (yj, &mean) in y.iter_mut().zip(&self.means) {
+            *yj -= mean * total;
+        }
+        Ok(())
+    }
+}
+
+/// Options for randomized SVD.
+#[derive(Clone, Debug)]
+pub struct RandomizedSvdOptions {
+    /// Target rank.
+    pub rank: usize,
+    /// Extra random vectors, usually 5-20.
+    pub oversampling: usize,
+    /// Power iterations.
+    pub power_iterations: usize,
+    /// Deterministic seed.
+    pub seed: Option<u64>,
+    /// Optional approximation tolerance reserved for future use.
+    pub tolerance: Option<f64>,
+    /// Whether to compute left singular vectors.
+    pub compute_u: bool,
+    /// Whether to compute right singular vectors.
+    pub compute_vt: bool,
+}
+
+impl Default for RandomizedSvdOptions {
+    fn default() -> Self {
+        Self {
+            rank: 2,
+            oversampling: 8,
+            power_iterations: 1,
+            seed: None,
+            tolerance: None,
+            compute_u: true,
+            compute_vt: true,
+        }
+    }
+}
+
+/// Singular value decomposition result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SvdResult<T> {
+    /// Left singular vectors.
+    pub u: Array2<T>,
+    /// Singular values.
+    pub s: Vec<T>,
+    /// Right singular vectors transposed.
+    pub vt: Array2<T>,
+}
+
+/// Modified Gram-Schmidt thin QR. Returns only `Q`.
+pub fn thin_qr<T: Float>(a: ArrayView2<'_, T>) -> Result<Array2<T>> {
+    let mut q = Array2::clone_contiguous(a);
+    let cols = q.cols();
+    for j in 0..cols {
+        for prev in 0..j {
+            let mut projection = T::zero();
+            for i in 0..q.rows() {
+                projection += q[(i, prev)] * q[(i, j)];
+            }
+            for i in 0..q.rows() {
+                let prev_value = q[(i, prev)];
+                q[(i, j)] -= projection * prev_value;
+            }
+        }
+        let mut norm = T::zero();
+        for i in 0..q.rows() {
+            norm += q[(i, j)] * q[(i, j)];
+        }
+        norm = norm.sqrt();
+        if norm <= T::from_f64(1e-12) || !norm.is_finite() {
+            return Err(Error::NumericalFailure("linearly dependent QR column"));
+        }
+        for i in 0..q.rows() {
+            q[(i, j)] /= norm;
+        }
+    }
+    Ok(q)
+}
+
+/// Randomized range finder returning an orthonormal basis `Q`.
+pub fn randomized_range_finder<T: Float, A: LinearOperator<T>>(
+    a: &A,
+    rank: usize,
+    oversampling: usize,
+    power_iterations: usize,
+    seed: Option<u64>,
+) -> Result<Array2<T>> {
+    let l = (rank + oversampling).min(a.cols()).min(a.rows());
+    if rank == 0 || rank > a.rows().min(a.cols()) {
+        return Err(Error::RankTooLarge {
+            requested: rank,
+            max: a.rows().min(a.cols()),
+        });
+    }
+    let mut rng = SmallRng::new(seed.unwrap_or(0x5eed_1234_abcd_9876));
+    let omega = Array2::from_fn([a.cols(), l], |_, _| rng.normal::<T>());
+    let mut y = Array2::zeros([a.rows(), l]);
+    a.matmat(omega.view(), y.view_mut())?;
+
+    for _ in 0..power_iterations {
+        let q = thin_qr(y.view())?;
+        let mut z = Array2::zeros([a.cols(), l]);
+        a.t_matmat(q.view(), z.view_mut())?;
+        y = Array2::zeros([a.rows(), l]);
+        a.matmat(z.view(), y.view_mut())?;
+    }
+
+    thin_qr(y.view())
+}
+
+/// Pure-Rust randomized SVD entry point.
+///
+/// This dependency-free baseline currently computes the randomized range and
+/// returns the projected basis with placeholder singular values. Small dense SVD
+/// will be implemented in pure Rust before this API is considered complete.
+pub fn randomized_svd<T: Float, A: LinearOperator<T>>(
+    a: &A,
+    options: RandomizedSvdOptions,
+) -> Result<SvdResult<T>> {
+    let q = randomized_range_finder(
+        a,
+        options.rank,
+        options.oversampling,
+        options.power_iterations,
+        options.seed,
+    )?;
+    let rank = options.rank.min(q.cols());
+    let u = Array2::from_fn([a.rows(), rank], |i, j| q[(i, j)]);
+    let s = vec![T::zero(); rank];
+    let vt = Array2::zeros([rank, a.cols()]);
+    Ok(SvdResult { u, s, vt })
+}
+
+/// Fraction of squared singular value energy explained by each value.
+pub fn explained_variance_ratio<T: Float>(s: &[T]) -> Vec<T> {
+    let total: T = s.iter().copied().map(|value| value * value).sum();
+    if total == T::zero() {
+        return vec![T::zero(); s.len()];
+    }
+    s.iter()
+        .copied()
+        .map(|value| value * value / total)
+        .collect()
+}

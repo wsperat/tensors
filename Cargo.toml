@@ -1,0 +1,12 @@
+[package]
+name = "tensors"
+version = "0.1.0"
+edition = "2024"
+description = "Compact NumPy-like dense tensor primitives for safe numerical Rust."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/waltersperat/tensors"
+readme = "README.md"
+keywords = ["tensor", "matrix", "linear-algebra", "svd", "numpy"]
+categories = ["science", "mathematics", "data-structures"]
+
+[dependencies]

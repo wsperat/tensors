@@ -1,0 +1,194 @@
+//! Owned three-dimensional row-major arrays.
+
+use core::ops::{Index, IndexMut};
+
+use crate::error::{Error, Result};
+use crate::numeric::Float;
+use crate::view2::{ArrayView2, ArrayViewMut2};
+use crate::view3::{ArrayView3, ArrayViewMut3};
+
+/// Axis selector for 3D arrays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis3 {
+    /// First axis.
+    Axis0,
+    /// Second axis.
+    Axis1,
+    /// Third axis.
+    Axis2,
+}
+
+impl Axis3 {
+    fn index(self) -> usize {
+        match self {
+            Self::Axis0 => 0,
+            Self::Axis1 => 1,
+            Self::Axis2 => 2,
+        }
+    }
+}
+
+/// Owned 3D row-major array.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Array3<T> {
+    data: Vec<T>,
+    shape: [usize; 3],
+}
+
+impl<T> Array3<T> {
+    /// Build an array from row-major data.
+    pub fn from_vec(shape: [usize; 3], data: Vec<T>) -> Result<Self> {
+        let expected = shape
+            .iter()
+            .try_fold(1usize, |acc, &dim| acc.checked_mul(dim))
+            .ok_or(Error::DimensionTooLarge)?;
+        if data.len() != expected {
+            return Err(Error::shape(vec![expected], vec![data.len()]));
+        }
+        Ok(Self { data, shape })
+    }
+
+    /// Build an array from a function over `(i, j, k)`.
+    pub fn from_fn(shape: [usize; 3], mut f: impl FnMut(usize, usize, usize) -> T) -> Self {
+        let mut data = Vec::with_capacity(shape.iter().product());
+        for i in 0..shape[0] {
+            for j in 0..shape[1] {
+                for k in 0..shape[2] {
+                    data.push(f(i, j, k));
+                }
+            }
+        }
+        Self { data, shape }
+    }
+
+    /// Shape as `[dim0, dim1, dim2]`.
+    pub fn shape(&self) -> [usize; 3] {
+        self.shape
+    }
+
+    /// Row-major strides in elements.
+    pub fn strides(&self) -> [isize; 3] {
+        [
+            (self.shape[1] * self.shape[2]) as isize,
+            self.shape[2] as isize,
+            1,
+        ]
+    }
+
+    /// Number of elements.
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    /// Whether the array has zero elements.
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    /// Borrow the backing slice.
+    pub fn as_slice(&self) -> &[T] {
+        &self.data
+    }
+
+    /// Borrow the backing slice mutably.
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        &mut self.data
+    }
+
+    /// Immutable strided view.
+    pub fn view(&self) -> ArrayView3<'_, T> {
+        ArrayView3::from_raw_parts(&self.data, self.shape, self.strides(), 0)
+    }
+
+    /// Mutable strided view.
+    pub fn view_mut(&mut self) -> ArrayViewMut3<'_, T> {
+        ArrayViewMut3::from_raw_parts(
+            &mut self.data,
+            self.shape,
+            [
+                (self.shape[1] * self.shape[2]) as isize,
+                self.shape[2] as isize,
+                1,
+            ],
+            0,
+        )
+    }
+
+    /// Get an element reference.
+    pub fn get(&self, i: usize, j: usize, k: usize) -> Option<&T> {
+        (i < self.shape[0] && j < self.shape[1] && k < self.shape[2])
+            .then(|| &self.data[self.linear_index(i, j, k)])
+    }
+
+    /// Get a mutable element reference.
+    pub fn get_mut(&mut self, i: usize, j: usize, k: usize) -> Option<&mut T> {
+        if i >= self.shape[0] || j >= self.shape[1] || k >= self.shape[2] {
+            return None;
+        }
+        let idx = self.linear_index(i, j, k);
+        Some(&mut self.data[idx])
+    }
+
+    /// Extract a 2D matrix view by fixing one axis.
+    pub fn matrix_at(&self, axis: Axis3, index: usize) -> Result<ArrayView2<'_, T>> {
+        self.view().matrix_at(axis.index(), index)
+    }
+
+    /// Extract a mutable 2D matrix view by fixing one axis.
+    pub fn matrix_at_mut(&mut self, axis: Axis3, index: usize) -> Result<ArrayViewMut2<'_, T>> {
+        let axis = axis.index();
+        if index >= self.shape[axis] {
+            return Err(Error::IndexOutOfBounds);
+        }
+        let strides = self.strides();
+        let axes: Vec<usize> = (0..3).filter(|&candidate| candidate != axis).collect();
+        ArrayViewMut2::new(
+            &mut self.data,
+            [self.shape[axes[0]], self.shape[axes[1]]],
+            [strides[axes[0]], strides[axes[1]]],
+            index as isize * strides[axis],
+        )
+    }
+
+    fn linear_index(&self, i: usize, j: usize, k: usize) -> usize {
+        (i * self.shape[1] + j) * self.shape[2] + k
+    }
+}
+
+impl<T: Clone> Array3<T> {
+    /// Fill a new array with `value`.
+    pub fn filled(shape: [usize; 3], value: T) -> Self {
+        Self {
+            data: vec![value; shape.iter().product()],
+            shape,
+        }
+    }
+}
+
+impl<T: Float> Array3<T> {
+    /// Array filled with zeros.
+    pub fn zeros(shape: [usize; 3]) -> Self {
+        Self::filled(shape, T::zero())
+    }
+
+    /// Array filled with ones.
+    pub fn ones(shape: [usize; 3]) -> Self {
+        Self::filled(shape, T::one())
+    }
+}
+
+impl<T> Index<(usize, usize, usize)> for Array3<T> {
+    type Output = T;
+
+    fn index(&self, index: (usize, usize, usize)) -> &Self::Output {
+        self.get(index.0, index.1, index.2)
+            .expect("array index out of bounds")
+    }
+}
+
+impl<T> IndexMut<(usize, usize, usize)> for Array3<T> {
+    fn index_mut(&mut self, index: (usize, usize, usize)) -> &mut Self::Output {
+        self.get_mut(index.0, index.1, index.2)
+            .expect("array index out of bounds")
+    }
+}

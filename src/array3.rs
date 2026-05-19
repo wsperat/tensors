@@ -135,6 +135,15 @@ impl<T> Array3<T> {
         self.view().matrix_at(axis.index(), index)
     }
 
+    /// Visit each 2D matrix slice along `axis` in order.
+    pub fn for_each_matrix(
+        &self,
+        axis: Axis3,
+        f: impl FnMut(usize, ArrayView2<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        self.view().for_each_matrix(axis.index(), f)
+    }
+
     /// Extract a mutable 2D matrix view by fixing one axis.
     pub fn matrix_at_mut(&mut self, axis: Axis3, index: usize) -> Result<ArrayViewMut2<'_, T>> {
         let axis = axis.index();
@@ -149,6 +158,32 @@ impl<T> Array3<T> {
             [strides[axes[0]], strides[axes[1]]],
             index as isize * strides[axis],
         )
+    }
+
+    /// Visit each mutable 2D matrix slice along `axis` in order.
+    pub fn for_each_matrix_mut(
+        &mut self,
+        axis: Axis3,
+        mut f: impl FnMut(usize, ArrayViewMut2<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        let axis = axis.index();
+        if axis >= 3 {
+            return Err(Error::AxisOutOfBounds { axis, ndim: 3 });
+        }
+        for index in 0..self.shape[axis] {
+            f(
+                index,
+                self.matrix_at_mut(
+                    match axis {
+                        0 => Axis3::Axis0,
+                        1 => Axis3::Axis1,
+                        _ => Axis3::Axis2,
+                    },
+                    index,
+                )?,
+            )?;
+        }
+        Ok(())
     }
 
     fn linear_index(&self, i: usize, j: usize, k: usize) -> usize {

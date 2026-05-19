@@ -115,6 +115,21 @@ impl<'a, T> ArrayView3<'a, T> {
         ))
     }
 
+    /// Visit each 2D matrix slice along `axis` in order.
+    pub fn for_each_matrix(
+        &self,
+        axis: usize,
+        mut f: impl FnMut(usize, ArrayView2<'a, T>) -> Result<()>,
+    ) -> Result<()> {
+        if axis >= 3 {
+            return Err(Error::AxisOutOfBounds { axis, ndim: 3 });
+        }
+        for index in 0..self.shape[axis] {
+            f(index, self.matrix_at(axis, index)?)?;
+        }
+        Ok(())
+    }
+
     #[inline]
     pub(crate) fn linear_index(&self, i: usize, j: usize, k: usize) -> usize {
         (self.offset
@@ -201,6 +216,21 @@ impl<'a, T> ArrayViewMut3<'a, T> {
             [self.strides[axes[0]], self.strides[axes[1]]],
             offset,
         )
+    }
+
+    /// Visit each mutable 2D matrix slice along `axis` in order.
+    pub fn for_each_matrix_mut(
+        &mut self,
+        axis: usize,
+        mut f: impl FnMut(usize, ArrayViewMut2<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        if axis >= 3 {
+            return Err(Error::AxisOutOfBounds { axis, ndim: 3 });
+        }
+        for index in 0..self.shape[axis] {
+            f(index, self.matrix_at_mut(axis, index)?)?;
+        }
+        Ok(())
     }
 
     #[inline]

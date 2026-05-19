@@ -82,6 +82,29 @@ fn array3_extracts_matrix_views_on_each_axis() {
 }
 
 #[test]
+fn array3_visits_matrix_slices_in_axis_order() {
+    let mut a = Array3::from_fn([2, 3, 4], |i, j, k| (100 * i + 10 * j + k) as i32);
+    let mut sums = Vec::new();
+
+    a.for_each_matrix(Axis3::Axis0, |index, matrix| {
+        sums.push((index, matrix.shape(), matrix[(0, 0)]));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(sums, vec![(0, [3, 4], 0), (1, [3, 4], 100)]);
+
+    a.for_each_matrix_mut(Axis3::Axis1, |index, mut matrix| {
+        matrix[(1, 3)] = 900 + index as i32;
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(a[(1, 0, 3)], 900);
+    assert_eq!(a[(1, 1, 3)], 901);
+    assert_eq!(a[(1, 2, 3)], 902);
+}
+
+#[test]
 fn array3_elementwise_operations_and_reductions_work() {
     let mut a = Array3::from_vec([1, 2, 2], vec![1.0, -2.0, 3.0, -4.0]).unwrap();
     let b = Array3::from_vec([1, 2, 2], vec![2.0, 4.0, 6.0, 8.0]).unwrap();

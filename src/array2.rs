@@ -161,6 +161,15 @@ impl<T> Array2<T> {
         self.view().row(row)
     }
 
+    /// Borrow a row as a contiguous slice.
+    pub fn row_slice(&self, row: usize) -> Result<&[T]> {
+        if row >= self.rows {
+            return Err(Error::IndexOutOfBounds);
+        }
+        let start = row * self.cols;
+        Ok(&self.data[start..start + self.cols])
+    }
+
     /// Mutable row as a one-row matrix view.
     pub fn row_mut(&mut self, row: usize) -> Result<ArrayViewMut2<'_, T>> {
         if row >= self.rows {
@@ -172,6 +181,15 @@ impl<T> Array2<T> {
             [self.cols as isize, 1],
             (row * self.cols) as isize,
         ))
+    }
+
+    /// Borrow a row as a mutable contiguous slice.
+    pub fn row_slice_mut(&mut self, row: usize) -> Result<&mut [T]> {
+        if row >= self.rows {
+            return Err(Error::IndexOutOfBounds);
+        }
+        let start = row * self.cols;
+        Ok(&mut self.data[start..start + self.cols])
     }
 
     /// Column as an `rows x 1` matrix view.

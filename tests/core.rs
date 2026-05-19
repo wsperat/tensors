@@ -22,6 +22,7 @@ fn array2_views_are_row_major_and_strided() {
     assert_eq!(a.strides(), [3, 1]);
     assert_eq!(a.as_slice(), &[1, 2, 3, 4, 5, 6]);
     assert_eq!(a.row(1).unwrap().as_slice(), Some(&[4, 5, 6][..]));
+    assert_eq!(a.row_slice(1).unwrap(), &[4, 5, 6]);
     assert_eq!(a.col(1).unwrap().shape(), [2, 1]);
     assert_eq!(a.col(1).unwrap()[(1, 0)], 5);
 
@@ -30,6 +31,7 @@ fn array2_views_are_row_major_and_strided() {
     assert_eq!(t[(2, 1)], 6);
     assert_eq!(t.row_stride(), 1);
     assert_eq!(t.col_stride(), 3);
+    assert_eq!(t.row_slice(0).unwrap(), None);
     assert_eq!(a.to_col_major_vec(), vec![1, 4, 2, 5, 3, 6]);
     assert_eq!(t.to_row_major().as_slice(), &[1, 4, 2, 5, 3, 6]);
 }
@@ -41,9 +43,13 @@ fn mutable_array2_slices_update_backing_storage() {
     {
         let mut row = a.row_mut(1).unwrap();
         assert_eq!(row.as_mut_slice(), Some(&mut [4, 5, 6, 7][..]));
+        assert_eq!(row.row_slice_mut(0).unwrap(), Some(&mut [4, 5, 6, 7][..]));
         row[(0, 2)] = 99;
     }
     assert_eq!(a[(1, 2)], 99);
+
+    a.row_slice_mut(2).unwrap()[1] = 88;
+    assert_eq!(a[(2, 1)], 88);
 
     {
         let mut col = a.col_mut(3).unwrap();

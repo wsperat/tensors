@@ -157,6 +157,22 @@ impl<'a, T> ArrayView2<'a, T> {
         })
     }
 
+    /// Borrow a row as a contiguous slice when the row layout permits it.
+    pub fn row_slice(&self, row: usize) -> Result<Option<&'a [T]>> {
+        if row >= self.rows() {
+            return Err(Error::IndexOutOfBounds);
+        }
+        if self.cols() == 0 {
+            return Ok(Some(&self.data[0..0]));
+        }
+        if self.strides[1] != 1 {
+            return Ok(None);
+        }
+        let start = self.linear_index(row, 0);
+        let end = start + self.cols();
+        Ok(Some(&self.data[start..end]))
+    }
+
     /// Return a column view as an `rows x 1` matrix.
     pub fn col(&self, col: usize) -> Result<Self> {
         if col >= self.cols() {
@@ -374,6 +390,22 @@ impl<'a, T> ArrayViewMut2<'a, T> {
             strides,
             offset,
         })
+    }
+
+    /// Borrow a mutable row as a contiguous slice when the row layout permits it.
+    pub fn row_slice_mut(&mut self, row: usize) -> Result<Option<&mut [T]>> {
+        if row >= self.rows() {
+            return Err(Error::IndexOutOfBounds);
+        }
+        if self.cols() == 0 {
+            return Ok(Some(&mut self.data[0..0]));
+        }
+        if self.strides[1] != 1 {
+            return Ok(None);
+        }
+        let start = self.linear_index(row, 0);
+        let end = start + self.cols();
+        Ok(Some(&mut self.data[start..end]))
     }
 
     /// Return a mutable column view as an `rows x 1` matrix.

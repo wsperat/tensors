@@ -1,6 +1,6 @@
 [package]
 name = "tensors-rs"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Compact NumPy-like dense tensor primitives for safe numerical Rust."
 license = "MIT"

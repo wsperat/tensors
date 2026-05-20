@@ -8,6 +8,8 @@ The crate exposes checked dense matrix primitives:
 - `gemm`
 - `gemm_with_workspace`
 - `matmul`
+- `Array2::matmul`
+- `Array2::matmul_into`
 - `qr`, `thin_qr`, `reorthogonalize`
 - `eigh_small`, `svd_small`
 - `randomized_svd`
@@ -24,6 +26,36 @@ C = alpha * op(A) * op(B) + beta * C
 
 Transpose flags select `op(A)` and `op(B)` without materializing transposed
 copies.
+
+For NumPy-style use, prefer `matmul` or `Array2::matmul`; both allocate a new
+result and leave inputs unchanged:
+
+```rust
+use tensors::Array2;
+
+let a = Array2::from_vec([2, 2], vec![1.0, 2.0, 3.0, 4.0])?;
+let b = Array2::from_vec([2, 1], vec![10.0, 20.0])?;
+let c = a.matmul(b.view())?;
+
+assert_eq!(c.as_slice(), &[50.0, 110.0]);
+assert_eq!(a.as_slice(), &[1.0, 2.0, 3.0, 4.0]);
+# Ok::<(), tensors::Error>(())
+```
+
+For large repeated products, reuse the output buffer:
+
+```rust
+use tensors::Array2;
+
+let a = Array2::from_vec([2, 2], vec![1.0, 2.0, 3.0, 4.0])?;
+let b = Array2::from_vec([2, 1], vec![10.0, 20.0])?;
+let mut out = Array2::zeros([2, 1]);
+
+a.matmul_into(b.view(), out.view_mut())?;
+
+assert_eq!(out.as_slice(), &[50.0, 110.0]);
+# Ok::<(), tensors::Error>(())
+```
 
 ## Linear Operators
 

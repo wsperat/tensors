@@ -4,7 +4,7 @@ Add the crate to a Rust project:
 
 ```toml
 [dependencies]
-tensors-rs = "0.1.1"
+tensors-rs = "0.1.2"
 ```
 
 The package name is `tensors-rs`, while the Rust library name is `tensors`:

@@ -147,8 +147,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03251193000f4bd3b042892be858ee50e8b3719f2b08e5833ac4353724632430"
 
 [[package]]
-name = "tensors"
-version = "0.1.0"
+name = "tensors-rs"
+version = "0.1.1"
 dependencies = [
  "pulp",
  "rayon",

@@ -19,4 +19,4 @@ Initial public crate baseline:
   3D tensor slices.
 - Fallible constructors for checked dimension arithmetic and allocation
   failures.
-- No Rust dependencies and no `unsafe` code.
+- Minimal Rust dependencies and no `unsafe` code.

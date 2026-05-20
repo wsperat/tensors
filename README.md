@@ -13,6 +13,8 @@ The first production baseline includes:
   contiguous row access.
 - Mode unfolding/folding for 3D tensors, for tensor algorithms that alternate
   between tensor and matrix views of the same data.
+- NumPy-style non-mutating array operations such as `add`, `mul`, `hadamard`,
+  `div`, and `matmul`, with `*_into` variants for reusable output buffers.
 - Scalar and explicit SIMD kernels for `dot`, `axpy`, norms, elementwise
   operations, block packing, and blocked `gemm`.
 - A `LinearOperator` trait for dense, transposed, centered, scaled, standardized,

@@ -177,6 +177,43 @@ fn array3_elementwise_operations_and_reductions_work() {
 }
 
 #[test]
+fn array3_numpy_style_elementwise_methods_do_not_mutate_inputs() {
+    let a = Array3::from_vec([1, 2, 2], vec![1.0, -2.0, 3.0, -4.0]).unwrap();
+    let b = Array3::from_vec([1, 2, 2], vec![2.0, 4.0, 6.0, 8.0]).unwrap();
+
+    assert_eq!(a.add(b.view()).unwrap().as_slice(), &[3.0, 2.0, 9.0, 4.0]);
+    assert_eq!(
+        a.sub(b.view()).unwrap().as_slice(),
+        &[-1.0, -6.0, -3.0, -12.0]
+    );
+    assert_eq!(
+        a.mul(b.view()).unwrap().as_slice(),
+        &[2.0, -8.0, 18.0, -32.0]
+    );
+    assert_eq!(
+        a.hadamard(b.view()).unwrap().as_slice(),
+        &[2.0, -8.0, 18.0, -32.0]
+    );
+    assert_eq!(a.div(b.view()).unwrap().as_slice(), &[0.5, -0.5, 0.5, -0.5]);
+    assert_eq!(
+        a.axpy_result(0.5, b.view()).unwrap().as_slice(),
+        &[2.0, 0.0, 6.0, 0.0]
+    );
+    assert_eq!(a.scaled(2.0).as_slice(), &[2.0, -4.0, 6.0, -8.0]);
+
+    let mut out = Array3::zeros([1, 2, 2]);
+    a.mul_into(b.view(), out.view_mut()).unwrap();
+    assert_eq!(out.as_slice(), &[2.0, -8.0, 18.0, -32.0]);
+    a.axpy_into(0.5, b.view(), out.view_mut()).unwrap();
+    assert_eq!(out.as_slice(), &[2.0, 0.0, 6.0, 0.0]);
+    a.scaled_into(2.0, out.view_mut()).unwrap();
+    assert_eq!(out.as_slice(), &[2.0, -4.0, 6.0, -8.0]);
+
+    assert_eq!(a.as_slice(), &[1.0, -2.0, 3.0, -4.0]);
+    assert_eq!(b.as_slice(), &[2.0, 4.0, 6.0, 8.0]);
+}
+
+#[test]
 fn array3_random_fills_are_repeatable() {
     let mut a = Array3::<f64>::zeros([2, 2, 2]);
     let mut b = Array3::<f64>::zeros([2, 2, 2]);
@@ -415,6 +452,51 @@ fn array2_elementwise_operations_and_reductions_work() {
     assert_close(a.max_abs(), 8.0);
     assert_close(a.norm_frobenius(), (80.0_f64).sqrt());
     assert_close(a.dot(b.view()).unwrap(), -80.0);
+}
+
+#[test]
+fn array2_numpy_style_operations_do_not_mutate_inputs() {
+    let a = Array2::from_vec([2, 2], vec![1.0, -2.0, 3.0, -4.0]).unwrap();
+    let b = Array2::from_vec([2, 2], vec![2.0, 4.0, 6.0, 8.0]).unwrap();
+
+    assert_eq!(a.add(b.view()).unwrap().as_slice(), &[3.0, 2.0, 9.0, 4.0]);
+    assert_eq!(
+        a.sub(b.view()).unwrap().as_slice(),
+        &[-1.0, -6.0, -3.0, -12.0]
+    );
+    assert_eq!(
+        a.mul(b.view()).unwrap().as_slice(),
+        &[2.0, -8.0, 18.0, -32.0]
+    );
+    assert_eq!(
+        a.hadamard(b.view()).unwrap().as_slice(),
+        &[2.0, -8.0, 18.0, -32.0]
+    );
+    assert_eq!(a.div(b.view()).unwrap().as_slice(), &[0.5, -0.5, 0.5, -0.5]);
+    assert_eq!(
+        a.axpy_result(0.5, b.view()).unwrap().as_slice(),
+        &[2.0, 0.0, 6.0, 0.0]
+    );
+    assert_eq!(a.scaled(2.0).as_slice(), &[2.0, -4.0, 6.0, -8.0]);
+
+    let c = Array2::from_vec([2, 1], vec![10.0, 20.0]).unwrap();
+    assert_eq!(a.matmul(c.view()).unwrap().as_slice(), &[-30.0, -50.0]);
+
+    let mut out = Array2::zeros([2, 2]);
+    a.mul_into(b.view(), out.view_mut()).unwrap();
+    assert_eq!(out.as_slice(), &[2.0, -8.0, 18.0, -32.0]);
+    a.axpy_into(0.5, b.view(), out.view_mut()).unwrap();
+    assert_eq!(out.as_slice(), &[2.0, 0.0, 6.0, 0.0]);
+    a.scaled_into(2.0, out.view_mut()).unwrap();
+    assert_eq!(out.as_slice(), &[2.0, -4.0, 6.0, -8.0]);
+
+    let mut product_out = Array2::zeros([2, 1]);
+    a.matmul_into(c.view(), product_out.view_mut()).unwrap();
+    assert_eq!(product_out.as_slice(), &[-30.0, -50.0]);
+
+    assert_eq!(a.as_slice(), &[1.0, -2.0, 3.0, -4.0]);
+    assert_eq!(b.as_slice(), &[2.0, 4.0, 6.0, 8.0]);
+    assert_eq!(c.as_slice(), &[10.0, 20.0]);
 }
 
 #[test]

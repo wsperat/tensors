@@ -325,6 +325,91 @@ impl<T: Float> Array3<T> {
         }
     }
 
+    /// Return `self * alpha` without modifying `self`.
+    pub fn scaled(&self, alpha: T) -> Self {
+        Self::from_fn(self.shape, |i, j, k| self[(i, j, k)] * alpha)
+    }
+
+    /// Write `self * alpha` into `out` without modifying `self`.
+    pub fn scaled_into(&self, alpha: T, mut out: ArrayViewMut3<'_, T>) -> Result<()> {
+        if self.shape != out.shape() {
+            return Err(Error::shape(self.shape, out.shape()));
+        }
+        for i in 0..self.shape[0] {
+            for j in 0..self.shape[1] {
+                for k in 0..self.shape[2] {
+                    out[(i, j, k)] = self[(i, j, k)] * alpha;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Return `self + other` without modifying either input.
+    pub fn add(&self, other: ArrayView3<'_, T>) -> Result<Self> {
+        self.zip_map(other, |left, right| left + right)
+    }
+
+    /// Write `self + other` into `out` without modifying either input.
+    pub fn add_into(&self, other: ArrayView3<'_, T>, out: ArrayViewMut3<'_, T>) -> Result<()> {
+        self.zip_map_into(other, out, |left, right| left + right)
+    }
+
+    /// Return `self - other` without modifying either input.
+    pub fn sub(&self, other: ArrayView3<'_, T>) -> Result<Self> {
+        self.zip_map(other, |left, right| left - right)
+    }
+
+    /// Write `self - other` into `out` without modifying either input.
+    pub fn sub_into(&self, other: ArrayView3<'_, T>, out: ArrayViewMut3<'_, T>) -> Result<()> {
+        self.zip_map_into(other, out, |left, right| left - right)
+    }
+
+    /// Return the elementwise product `self * other` without modifying either input.
+    pub fn mul(&self, other: ArrayView3<'_, T>) -> Result<Self> {
+        self.zip_map(other, |left, right| left * right)
+    }
+
+    /// Write the elementwise product into `out` without modifying either input.
+    pub fn mul_into(&self, other: ArrayView3<'_, T>, out: ArrayViewMut3<'_, T>) -> Result<()> {
+        self.zip_map_into(other, out, |left, right| left * right)
+    }
+
+    /// Return the Hadamard product without modifying either input.
+    pub fn hadamard(&self, other: ArrayView3<'_, T>) -> Result<Self> {
+        self.mul(other)
+    }
+
+    /// Write the Hadamard product into `out` without modifying either input.
+    pub fn hadamard_into(&self, other: ArrayView3<'_, T>, out: ArrayViewMut3<'_, T>) -> Result<()> {
+        self.mul_into(other, out)
+    }
+
+    /// Return the elementwise quotient `self / other` without modifying either input.
+    pub fn div(&self, other: ArrayView3<'_, T>) -> Result<Self> {
+        self.zip_map(other, |left, right| left / right)
+    }
+
+    /// Write the elementwise quotient into `out` without modifying either input.
+    pub fn div_into(&self, other: ArrayView3<'_, T>, out: ArrayViewMut3<'_, T>) -> Result<()> {
+        self.zip_map_into(other, out, |left, right| left / right)
+    }
+
+    /// Return `self + alpha * x` without modifying either input.
+    pub fn axpy_result(&self, alpha: T, x: ArrayView3<'_, T>) -> Result<Self> {
+        self.zip_map(x, |left, right| left + alpha * right)
+    }
+
+    /// Write `self + alpha * x` into `out` without modifying either input.
+    pub fn axpy_into(
+        &self,
+        alpha: T,
+        x: ArrayView3<'_, T>,
+        out: ArrayViewMut3<'_, T>,
+    ) -> Result<()> {
+        self.zip_map_into(x, out, |left, right| left + alpha * right)
+    }
+
     /// In-place addition.
     pub fn add_assign_view(&mut self, other: ArrayView3<'_, T>) -> Result<()> {
         self.zip_map_inplace(other, |left, right| left + right)
@@ -354,6 +439,39 @@ impl<T: Float> Array3<T> {
             for j in 0..self.shape[1] {
                 for k in 0..self.shape[2] {
                     self[(i, j, k)] += alpha * x[(i, j, k)];
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Return an elementwise zip-map without modifying either input.
+    pub fn zip_map(&self, other: ArrayView3<'_, T>, mut f: impl FnMut(T, T) -> T) -> Result<Self> {
+        if self.shape != other.shape() {
+            return Err(Error::shape(self.shape, other.shape()));
+        }
+        Ok(Self::from_fn(self.shape, |i, j, k| {
+            f(self[(i, j, k)], other[(i, j, k)])
+        }))
+    }
+
+    /// Write an elementwise zip-map into `out` without modifying either input.
+    pub fn zip_map_into(
+        &self,
+        other: ArrayView3<'_, T>,
+        mut out: ArrayViewMut3<'_, T>,
+        mut f: impl FnMut(T, T) -> T,
+    ) -> Result<()> {
+        if self.shape != other.shape() {
+            return Err(Error::shape(self.shape, other.shape()));
+        }
+        if self.shape != out.shape() {
+            return Err(Error::shape(self.shape, out.shape()));
+        }
+        for i in 0..self.shape[0] {
+            for j in 0..self.shape[1] {
+                for k in 0..self.shape[2] {
+                    out[(i, j, k)] = f(self[(i, j, k)], other[(i, j, k)]);
                 }
             }
         }

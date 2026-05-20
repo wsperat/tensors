@@ -1,0 +1,24 @@
+site_name: tensors
+site_description: Compact NumPy-like dense tensor primitives for safe numerical Rust.
+repo_url: https://github.com/wsperat/tensors
+repo_name: wsperat/tensors
+site_url: https://wsperat.github.io/tensors/
+
+theme:
+  name: mkdocs
+  highlightjs: true
+
+nav:
+  - Overview: index.md
+  - User Guide:
+      - Getting Started: user-guide/getting-started.md
+      - Tensors and Views: user-guide/tensors-and-views.md
+      - Linear Algebra: user-guide/linear-algebra.md
+      - Sparse Operators: user-guide/sparse-operators.md
+      - Profiling Traffic Workloads: user-guide/profiling.md
+  - API Reference: api/index.md
+
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true

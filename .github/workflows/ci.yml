@@ -28,5 +28,8 @@ jobs:
       - name: Doc tests
         run: cargo test --doc
 
+      - name: Build documentation
+        run: cargo doc --no-deps
+
       - name: Package contents
         run: cargo package --list

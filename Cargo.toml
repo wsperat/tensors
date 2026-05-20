@@ -16,6 +16,9 @@ exclude = [
  ".ignore"
 ]
 
+[lib]
+name = "tensors"
+
 [dependencies]
 pulp = "0.22.2"
 rayon = "1.12.0"

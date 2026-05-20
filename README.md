@@ -77,7 +77,4 @@ lane-kilometer series for 60 days at 15-minute resolution.
 
 ## License
 
-Licensed under either of:
-
-- Apache License, Version 2.0
-- MIT license
+Licensed under the MIT license.

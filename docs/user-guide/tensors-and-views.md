@@ -15,6 +15,40 @@ The main borrowed types are:
 - `ArrayViewN<'a, T>`
 - `ArrayViewMutN<'a, T>`
 
+## NumPy-Style Operations
+
+Array arithmetic methods return new arrays and do not mutate their inputs:
+
+```rust
+use tensors::Array2;
+
+let a = Array2::from_vec([2, 2], vec![1.0, 2.0, 3.0, 4.0])?;
+let b = Array2::from_vec([2, 2], vec![10.0, 20.0, 30.0, 40.0])?;
+
+let sum = a.add(b.view())?;
+let product = a.hadamard(b.view())?;
+
+assert_eq!(sum.as_slice(), &[11.0, 22.0, 33.0, 44.0]);
+assert_eq!(product.as_slice(), &[10.0, 40.0, 90.0, 160.0]);
+assert_eq!(a.as_slice(), &[1.0, 2.0, 3.0, 4.0]);
+# Ok::<(), tensors::Error>(())
+```
+
+For memory-sensitive code, use `*_into` variants to reuse an output allocation:
+
+```rust
+use tensors::Array2;
+
+let a = Array2::from_vec([2, 2], vec![1.0, 2.0, 3.0, 4.0])?;
+let b = Array2::from_vec([2, 2], vec![10.0, 20.0, 30.0, 40.0])?;
+let mut out = Array2::zeros([2, 2]);
+
+a.add_into(b.view(), out.view_mut())?;
+
+assert_eq!(out.as_slice(), &[11.0, 22.0, 33.0, 44.0]);
+# Ok::<(), tensors::Error>(())
+```
+
 ## 3D Matrix Slices
 
 `Array3` can expose 2D matrix views by fixing one axis:

@@ -10,7 +10,9 @@ The current baseline includes:
 - `Array2<T>`, `Array3<T>`, and dynamic `ArrayN<T>` owned arrays.
 - Immutable and mutable strided views.
 - 3D tensor slicing, mode unfolding, and folding.
-- Elementwise operations, reductions, SIMD Level-1 kernels, and blocked GEMM.
+- NumPy-style non-mutating elementwise operations, reductions, SIMD Level-1
+  kernels, and blocked GEMM.
+- Memory-efficient `*_into` APIs for callers that want reusable output buffers.
 - Dense and sparse `LinearOperator` implementations.
 - QR, small eigendecomposition/SVD, randomized SVD, and batch randomized SVD.
 
